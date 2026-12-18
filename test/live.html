@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>真浏览器自检 · 体感原型</title>
+<style>
+body{margin:0;font:14px/1.5 system-ui,"PingFang SC",sans-serif;background:#0f1a14;color:#f3f6ef;display:grid;grid-template-columns:2fr 1fr;grid-template-rows:auto 1fr 1fr;height:100vh;gap:6px;padding:6px;box-sizing:border-box}
+header{grid-column:1/3;display:flex;gap:12px;align-items:center}
+button{font:inherit;padding:8px 16px;border-radius:10px;border:0;background:#ffd23f;font-weight:800}
+iframe{width:100%;height:100%;border:2px solid #2a3d31;border-radius:8px;background:#000}
+#host{grid-row:2/4}
+#log{grid-column:1/3;white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;max-height:30vh;overflow:auto;background:#0b130e;padding:6px;border-radius:8px}
+</style>
+</head>
+<body>
+<!-- 在真浏览器里跑：1 个 iPad 页 + 2 个手机页放在同一页的 iframe 里，走公共配对服务器和真实 WebRTC。
+     手机的动作传感器用脚本模拟（往手机页发 devicemotion 事件），其余全是原样页面代码。 -->
+<header><b>真浏览器自检</b><button id="run">开始自检</button><span id="st">点按钮开始，大约 2 分钟</span></header>
+<iframe id="host" src="../host.html"></iframe>
+<iframe id="p0" src="about:blank"></iframe>
+<iframe id="p1" src="about:blank"></iframe>
+<div id="log"></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const out = (s) => { $('log').textContent += s + '\n'; $('log').scrollTop = 1e9; };
+const until = async (f, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (f()) return; } catch (_) {} await sleep(50); } throw new Error('超时：' + what); };
+const txt = (w, id) => (w.document.getElementById(id) || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim();
+function motion(w, a, r) { const e = new w.Event('devicemotion'); e.acceleration = { x: a, y: 0, z: 0 }; e.rotationRate = { alpha: r, beta: 0, gamma: 0 }; w.dispatchEvent(e); }
+function loadPad(el, url) { return new Promise((res) => { el.onload = () => res(el.contentWindow); el.src = url; }); }
+
+$('run').addEventListener('click', async () => {
+  $('run').disabled = true; $('log').textContent = '';
+  try {
+    const H = $('host').contentWindow;
+    H.document.getElementById('create').click();
+    await until(() => /\d{4}/.test(txt(H, 'codeTxt')), 15000, '创建房间（公共配对服务器）');
+    const code = txt(H, 'codeTxt');
+    out('✓ 公共配对服务器可用，房间码 ' + code);
+    const P = [];
+    for (let k = 0; k < 2; k++) {
+      const w = await loadPad($('p' + k), '../pad.html?r=' + code);
+      if (k === 0) w.document.getElementById('nick').value = '小明';
+      w.document.getElementById('start').click();
+      P.push(w);
+    }
+    await until(() => H.__tg0.players().length === 2, 20000, '两台手机连上');
+    await sleep(2500);
+    out('✓ 两台手机经真实 WebRTC 连上：' + txt(H, 'players'));
+    const G = H.__tg0;
+    let stop = false;
+    const feed = (fn) => { (async () => { let t = 0; while (!stop) { P.forEach((w, i) => fn(w, i, t)); t += 16.7; await sleep(16); } })(); };
+
+    // 挥拍：简单难度；手机 1 照着球到达时刻挥，手机 2 每 900ms 乱挥
+    H.document.querySelector('#tabs [data-k="swing"]').click(); await sleep(200);
+    [...H.document.querySelectorAll('#lvl button')].find((b) => b.dataset.v === '简单').click(); await sleep(100);
+    H.document.getElementById('go').click();
+    $('st').textContent = '挥拍进行中…';
+    stop = false; feed((w, i, t) => motion(w, 0.3, i === 1 && ((t + 300) % 900) < 17 ? 520 : 20));
+    const aim = setInterval(() => { for (const b of G.swing.balls) { if (b._aim || b.state !== 'fly' || b.p.i !== 0) continue; b._aim = true; setTimeout(() => motion(P[0], 0.3, 520), Math.max(0, b.tArr - H.performance.now() - 4)); } }, 30);
+    await until(() => G.swing.state === 'done', 90000, '挥拍结束'); stop = true; clearInterval(aim);
+    const ps = G.players();
+    out(`✓ 挥拍结束：${txt(H, 'overlay').slice(0, 160)}`);
+    out(`  ${ps[0].name} ${ps[0].score} 分、完美 ${ps[0].perfect}、最高连击 ${ps[0].maxCombo}；${ps[1].name} ${ps[1].score} 分`);
+    out(`  手机 1 结算：${txt(P[0], 'rateRes')}`);
+    P.forEach((w) => w.document.getElementById('rateSkip').click());
+
+    // 竞速：短程；手机 2 倒数时猛摇
+    H.document.querySelector('#tabs [data-k="race"]').click(); await sleep(200);
+    [...H.document.querySelectorAll('#dist button')].find((b) => b.dataset.v === '短程').click(); await sleep(100);
+    H.document.getElementById('go').click();
+    $('st').textContent = '竞速进行中…';
+    stop = false; feed((w, i) => motion(w, G.race.state === 'count' ? (i ? 14 : 0.3) : 12, 0));
+    await until(() => G.race.state === 'done', 90000, '竞速结束'); stop = true;
+    const rp = G.players();
+    out(`✓ 竞速结束：${txt(H, 'overlay').slice(0, 160)}`);
+    out(`  抢跑：${rp[1].name} ${rp[1].falseStart ? '被判抢跑' : '没被判'}；${rp[0].name} ${(rp[0].finish / 1000).toFixed(2)} 秒，${rp[1].name} ${(rp[1].finish / 1000).toFixed(2)} 秒`);
+    out(`  网络：${txt(H, 'players')}`);
+    P.forEach((w) => w.document.getElementById('rateSkip').click());
+    const ok = ps[0].perfect >= ps[0].served - 1 && rp[1].falseStart && rp[0].finish < rp[1].finish;
+    out(ok ? '✓ 全部通过' : '✗ 有检查没通过');
+    $('st').textContent = ok ? '全部通过' : '有检查没通过';
+  } catch (e) { out('✗ ' + e.message); $('st').textContent = '失败：' + e.message; }
+});
+</script>
+</body>
+</html>
