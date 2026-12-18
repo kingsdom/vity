@@ -68,11 +68,16 @@ const Motion = (() => {
       this.onAction = opt.onAction || (() => {});
       this.onCal = opt.onCal || (() => {});
       this.cal = Recognizer.validCal(opt.cal) ? opt.cal : null;
-      this.state = { tilt: null, pitch: null, still: false, calibrated: !!this.cal };
+      this.onGrav = opt.onGrav || (() => {});
+      // 只知道“重力读数的正负号”也够算倾斜、抬头和静止（这三样只看重力方向和转速大小，和转速轴怎么命名无关）。
+      // 所以倾斜类游戏只要“拿稳 1 秒”的快速校准，不必过挥动那一步。
+      this.grav = this.cal ? { sAcc: this.cal.sAcc, v: CAL_V } : Recognizer.validGrav(opt.grav) ? opt.grav : null;
+      this.state = { tilt: null, pitch: null, still: false, calibrated: !!this.cal, grav: !!this.grav };
       this.R = [1, 0, 0];
       this.gLP = null;
       this.reset();
     }
+    static validGrav(g) { return !!(g && g.v === CAL_V && (g.sAcc === 1 || g.sAcc === -1)); }
     static validCal(c) { return !!(c && c.v === CAL_V && MAPS[c.map] && (c.sAcc === 1 || c.sAcc === -1) && (c.sRot === 1 || c.sRot === -1)); }
     reset() {
       this.pending = null; this.block = -1e9; this.armRot = true; this.riseOk = false; this.qF = null;
@@ -80,7 +85,8 @@ const Motion = (() => {
     }
 
     // ---------- 校准 ----------
-    startCal() { this.calRun = { phase: 'hold', since: null, sum: [0, 0, 0], n: 0 }; this.onCal({ phase: 'hold', text: '屏幕朝上拿稳，别动' }); }
+    // opt.quick：只做“拿稳”这一步，学到重力正负号就结束（倾斜类游戏用）
+    startCal(opt = {}) { this.calRun = { phase: 'hold', quick: !!opt.quick, since: null, sum: [0, 0, 0], n: 0 }; this.onCal({ phase: 'hold', text: '屏幕朝上拿稳，别动', quick: !!opt.quick }); }
     get calibrating() { return !!this.calRun; }
 
     _calStep(s) {
@@ -96,6 +102,8 @@ const Motion = (() => {
         if (Math.abs(m[2]) < 0.55 * len(m)) { c.since = null; c.sum = [0, 0, 0]; c.n = 0; this.onCal({ phase: 'hold', text: '屏幕要朝上，再拿稳一次' }); return; }
         c.sAcc = m[2] > 0 ? 1 : -1;
         c.U = norm(sc(m, c.sAcc));
+        this.grav = { sAcc: c.sAcc, v: CAL_V }; this.state.grav = true; this.onGrav(this.grav);
+        if (c.quick) { this.calRun = null; this.reset(); this.onCal({ phase: 'grav', text: '拿稳好了', grav: this.grav }); return; }
         c.phase = 'swing'; c.buf = null; c.armed = false; c.sinceQuiet = s.t;
         this.onCal({ phase: 'swing', text: '向右挥一下（手机头从左扫到右）' });
         return;
@@ -139,8 +147,8 @@ const Motion = (() => {
         this._calStep({ t, aig: aigRaw, w: wRaw, rr });
         return this.state;
       }
-      if (!this.cal) return this.state;
-      const sA = this.cal.sAcc, sR = this.cal.sRot;
+      if (!this.grav) return this.state;
+      const sA = this.grav.sAcc, sR = this.cal ? this.cal.sRot : 1;
       const a = sc(aigRaw, sA), w = sc(wRaw, sR);
       let g, lin;
       if (accRaw) { lin = sc(accRaw, sA); g = sub(a, lin); }
@@ -168,6 +176,7 @@ const Motion = (() => {
         if (this.stillSince == null) this.stillSince = t;
         if (!this.state.still && t - this.stillSince >= P.stillMs) { this.state.still = true; this.onAction({ type: 'still', t: this.stillSince, strength: 0 }); }
       } else { this.stillSince = null; this.state.still = false; }
+      if (!this.cal) return this.state; // 只有快速校准：连续量照算，下面这些分方向的动作要完整校准
 
       // 起跳：先有向上推力，随后连续几帧失重
       if (lU > P.pushUp) this.pushT = t;

@@ -16,8 +16,12 @@
   let evCount = 0, hz = 0, connected = false, wakeLock = null, roundId = null, lastPing = 0, stale = false;
 
   // 动作识别（js/motion.js）：校准结果存在这台手机上，换手机或换拿法可在 iPad 上点“重新校准”
-  const loadCal = () => { try { return JSON.parse(localStorage.getItem('tg0-motion-cal')); } catch (_) { return null; } };
-  const motion = new Motion.Recognizer({ cal: loadCal(), onAction: onAction, onCal: onCal });
+  const load = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
+  // grav：只记重力读数的正负号（拿稳 1 秒就学到），倾斜类游戏够用；cal：完整校准，分方向的动作要它
+  const motion = new Motion.Recognizer({
+    cal: load('tg0-motion-cal'), grav: load('tg0-motion-grav'), onAction: onAction, onCal: onCal,
+    onGrav: (g) => { try { localStorage.setItem('tg0-motion-grav', JSON.stringify(g)); } catch (_) {} },
+  });
   let lastAct = null;
   // 动作实验室录原始数据：iPad 开始测试时让手机开录，测完要回去，方便在电脑上回放、对着真人动作调识别。最多录 7 分钟。
   const rec = { on: false, t0: 0, s: [] };
@@ -157,11 +161,11 @@
       color = m.color; document.body.style.background = shade(color);
       $('who').textContent = m.name;
     }
-    if (m.t === 'mode') setMode(m.m, m.msg);
+    if (m.t === 'mode') setMode(m.m, m.msg, m.h);
     if (m.t === 'msg') $('sub2').textContent = m.text;
     if (m.t === 'fb') onFeedback(m);
     if (m.t === 'round-end') askRating(m);
-    if (m.t === 'cal') motion.startCal();
+    if (m.t === 'cal') motion.startCal({ quick: !!m.quick });
     if (m.t === 'rec') {
       if (m.on) { rec.on = true; rec.s = []; rec.t0 = performance.now(); }
       else { rec.on = false; if (m.dump) dumpRaw(m.id); }
@@ -202,6 +206,16 @@
       sc.textContent = m.pct + '%'; sc.classList.remove('hide');
       return;
     }
+    // 新游戏通用的提示：大字、小字、分数、闪屏颜色、震动
+    if (m.k === 'say') {
+      if (m.h != null) $('hint2').textContent = String(m.h);
+      if (m.s != null) $('sub2').textContent = String(m.s);
+      if (m.sc != null) { sc.textContent = String(m.sc); sc.classList.remove('hide'); } else if (m.sc === null) sc.classList.add('hide');
+      if (m.bg) document.body.style.background = m.bg === 'me' ? shade(color) : String(m.bg).replace(/[^#0-9a-fA-F]/g, '').slice(0, 7);
+      if (m.fl) flash(m.fl === 'me' ? color : String(m.fl).replace(/[^#0-9a-fA-F]/g, '').slice(0, 7));
+      if (m.bz) buzz(m.bz);
+      return;
+    }
     if (m.k === 'finish') { $('hint2').textContent = '到终点了！'; $('sub2').textContent = m.text; flash(color); buzz(80); }
   }
   // 认出一个动作：带着“动作开始的那一刻”（手机时钟）发给 iPad
@@ -215,6 +229,8 @@
   }
   // 校准过程：提示显示在手机上，同时告诉 iPad
   function onCal(c) {
+    if (c.phase === 'grav') { buzz(60); flash(color); $('hint2').textContent = '好了'; $('sub2').textContent = '看 iPad'; if (link.conn && link.conn.open) link.conn.send({ t: 'cal', phase: c.phase, text: c.text }); return; }
+    if (c.phase === 'hold' && c.quick) { $('hint2').textContent = '屏幕朝上，拿稳 1 秒'; $('sub2').textContent = '像遥控器一样拿，手机头朝 iPad'; if (link.conn && link.conn.open) link.conn.send({ t: 'cal', phase: 'hold', quick: 1, text: c.text }); return; }
     if (c.phase === 'done') { try { localStorage.setItem('tg0-motion-cal', JSON.stringify(c.cal)); } catch (_) {} buzz(60); flash(color); }
     $('hint2').textContent = c.phase === 'done' ? '校准好了' : c.text;
     $('sub2').textContent = c.phase === 'done' ? '看 iPad 上的提示做动作' : '像遥控器一样拿：屏幕朝上，手机头朝 iPad';
@@ -231,11 +247,12 @@
     latency: ['用笔敲一下手机侧面', '或者手指点屏幕。手机和 iPad 都会闪白'],
     lab: ['看 iPad 上的提示', '像遥控器一样拿：屏幕朝上，手机头朝 iPad。认出的动作会显示在这里'],
   };
-  function setMode(m, msg) {
+  function setMode(m, msg, head) {
     mode = m;
     $('score').classList.add('hide');
+    document.body.style.background = shade(color);
     const h = HINTS[m] || HINTS.lobby;
-    $('hint2').textContent = h[0];
+    $('hint2').textContent = head || h[0];
     $('sub2').textContent = msg || h[1];
   }
 

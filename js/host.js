@@ -7,6 +7,8 @@
   const COLORS = ['#ffd23f', '#4cc9f0', '#ff6b9a', '#7bd88f'];
   const NAMES = ['黄队', '蓝队', '粉队', '绿队'];
   const TABS = [['swing', '挥拍'], ['race', '摇晃竞速'], ['lab', '动作实验室'], ['latency', '延迟测量'], ['log', '记录']];
+  // 新游戏（js/games.js）用 HOST.addGame 注册进来，插在“动作实验室”前面
+  const games = {};
   const slots = [null, null, null, null];
   const players = () => slots.filter(Boolean);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,7 +59,7 @@
     peer = new Peer(NET.roomPeerId(code), { debug: 1 });
     peer.on('open', () => {
       $('welcome').classList.add('hide'); $('hdr').classList.remove('hide');
-      showRoom(); setMode('swing');
+      showRoom(); setMode(startTab && TABS.some(([k]) => k === startTab) ? startTab : 'swing');
     });
     peer.on('error', (e) => {
       if (e.type === 'unavailable-id') { peer.destroy(); createRoom(); return; }
@@ -87,7 +89,7 @@
       seen: performance.now(), rtts: [], arrive: [], syncs: [], off: null, oneWay: [], rawOffsets: [], lastArr: 0, frameCnt: 0, hz: 0, a: 0, path: null, jolts: 0, taps: 0,
       swingAt: -1e9, offsets: [], score: 0, perfect: 0, good: 0, bad: 0, miss: 0, left: 0, next: 0,
       x: 0, v: 0, finish: null, cell: null,
-      tilt: null, pitch: null, still: false, calibrated: false,
+      tilt: null, pitch: null, still: false, calibrated: false, r: 0,
     };
     slots[i] = p;
     p.fast = NET.openFast(conn, (m) => onFast(p, m));
@@ -95,10 +97,11 @@
     conn.on('close', () => removePlayer(p));
     conn.on('error', () => removePlayer(p));
     conn.send({ t: 'hello', color: p.color, name: p.name });
-    conn.send({ t: 'mode', m: phoneMode() });
+    conn.send(modeMsg());
     beep(660, 0.12); beep(990, 0.15);
     $('qrBig').classList.add('hide');
     refreshChips(); buildLatency();
+    if (games[mode] && games[mode].onJoin) games[mode].onJoin(p);
   }
   function removePlayer(p) {
     if (slots[p.i] !== p) return;
@@ -129,7 +132,8 @@
     // 动作实验室：手机录下的原始传感器数据，分块传回（见 js/lab.js 的“保存原始数据文件”）
     if (m.t === 'raw' && Array.isArray(m.d)) emit('raw', { p, id: m.id, i: m.i | 0, n: m.n | 0, t0: +m.t0 || 0, cal: m.cal && typeof m.cal === 'object' ? m.cal : null, ua: String(m.ua || '').slice(0, 160), d: m.d });
     if (m.t === 'cal' && typeof m.phase === 'string') {
-      p.calibrated = m.phase === 'done';
+      // 快速校准（只拿稳那一步）不影响“完整校准”的状态
+      if (!m.quick && m.phase !== 'grav') p.calibrated = m.phase === 'done';
       emit('cal', { p, phase: m.phase, text: String(m.text || '').slice(0, 60) });
     }
     if (m.t === 'rate') {
@@ -156,12 +160,16 @@
       case T.FRAME: {
         p.frameCnt++;
         if (p.lastArr) NET.pushCap(p.arrive, now - p.lastArr, 300);
-        p.lastArr = now; p.a = +m[2] || 0;
+        p.lastArr = now; p.a = +m[2] || 0; p.r = +m[3] || 0;
         if (m.length > 5) { p.tilt = m[5] == null ? null : +m[5]; p.pitch = m[6] == null ? null : +m[6]; p.still = !!m[7]; }
         if (mode === 'race') raceFrame(p, +m[4] || 16.7);
+        else if (games[mode] && games[mode].onFrame) games[mode].onFrame(p, now, +m[4] || 16.7);
         break;
       }
-      case T.SWING: oneWay(p, now, m[3]); onSwing(p, now, m[3]); break;
+      case T.SWING:
+        oneWay(p, now, m[3]); onSwing(p, now, m[3]);
+        if (games[mode] && games[mode].onSwing) games[mode].onSwing(p, { now, tPhone: +m[3], tHost: toHost(p, +m[3]), r: +m[2] || 0 });
+        break;
       case T.JOLT: p.jolts++; latFlash(p); oneWay(p, now, m[2]); break;
       case T.TAP: p.taps++; latFlash(p); oneWay(p, now, m[2]); break;
       case T.ACT: {
@@ -181,15 +189,21 @@
 
   // ---------- 模式切换 ----------
   function phoneMode() { return mode === 'log' ? 'lobby' : mode; }
+  function modeMsg() { const g = games[mode]; return g ? { t: 'mode', m: mode, h: g.phone[0], msg: g.phone[1] } : { t: 'mode', m: phoneMode() }; }
+  function drawTabs() { $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-k="${k}" class="${k === mode ? 'on' : ''}">${l}</button>`).join(''); }
   function setMode(m) {
+    if (!TABS.some(([k]) => k === m)) m = 'swing';
+    const prev = games[mode];
+    if (prev && prev.leave && mode !== m) prev.leave();
     mode = m;
-    $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-k="${k}" class="${k === m ? 'on' : ''}">${l}</button>`).join('');
+    drawTabs();
     $('lat').classList.toggle('hide', m !== 'latency');
     $('log').classList.toggle('hide', m !== 'log');
     $('labv').classList.toggle('hide', m !== 'lab');
     cv.classList.toggle('hide', m === 'latency' || m === 'log' || m === 'lab');
     swing.state = 'idle'; race.state = 'idle';
-    players().forEach((p) => p.conn.send({ t: 'mode', m: phoneMode() }));
+    players().forEach((p) => p.conn.send(modeMsg()));
+    if (games[m] && games[m].enter) games[m].enter();
     if (m === 'latency') buildLatency();
     if (m === 'log') drawLog();
     setOverlay();
@@ -232,6 +246,11 @@
         <div class="dim" style="max-width:34em">${n ? '倒数时别摇，抢跑会晚 1.5 秒出发。听到“开”之后使劲摇，先冲过终点的赢。' : join}</div>
         ${n ? `${chooser('dist', Object.keys(DISTS), cfg.dist)}
         <button class="primary" id="go">${done ? '再比一次' : '开始比赛'}</button>` : ''}`;
+    } else if (games[mode]) {
+      const g = games[mode], html = g.overlay ? g.overlay() : '';
+      o.innerHTML = html || '';
+      if (html && g.bind) g.bind(o);
+      return;
     } else o.innerHTML = '';
     const go = $('go'); if (go) go.addEventListener('click', () => (mode === 'swing' ? startSwing() : startRace()));
     const cb = $('comp'); if (cb) cb.addEventListener('click', () => { swing.comp = !swing.comp; store.set('tg0-comp', swing.comp); setOverlay(); });
@@ -245,6 +264,7 @@
       const r = NET.median(p.rtts);
       return `<div class="chip"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}<span class="dim">${NET.pathLabel(p.path)}${isNaN(r) ? '' : ' · 往返 ' + r.toFixed(0) + 'ms'}</span></div>`;
     }).join('') || '<div class="chip dim">还没有手机加入</div>';
+    if (games[mode]) { if (!games[mode].busy || !games[mode].busy()) setOverlay(); return; }
     if (mode !== 'swing' && mode !== 'race') return;
     if ((mode === 'swing' && (swing.state === 'idle' || swing.state === 'done')) || (mode === 'race' && (race.state === 'idle' || race.state === 'done'))) setOverlay();
   }
@@ -712,6 +732,7 @@
     NET.pushCap(refresh, now - last, 120); last = now;
     if (mode === 'swing') { updateSwing(now); drawSwing(now); }
     else if (mode === 'race') { updateRace(now, dt); drawRace(now); }
+    else if (games[mode] && games[mode].frame) { try { games[mode].frame(now, dt); } catch (e) { console.error(e); } }
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
@@ -722,7 +743,20 @@
     players, toHost, beep, store, esc,
     send(p, msg) { try { p.conn.send(msg); } catch (_) {} },
     get mode() { return mode; },
+    // ---- 给 js/games.js 的新游戏用 ----
+    // def = { key, label, phone: [手机大字, 手机小字], enter(), leave(), frame(now, dt), overlay() -> html, bind(el), busy() -> 进行中不刷新浮层,
+    //         onFrame(p, now, dtMs)：每个传感器帧（p.a 加速度、p.r 转速、p.tilt 倾斜），onSwing(p, {now, tPhone, tHost, r})：挥动起点, onJoin(p) }
+    addGame(def) {
+      games[def.key] = def;
+      const at = TABS.findIndex(([k]) => k === 'lab');
+      TABS.splice(at, 0, [def.key, def.label]);
+      if (code) drawTabs();
+    },
+    get ctx() { return ctx; }, get W() { return W; }, get H() { return H; },
+    endRound, fb, drawCount, chooser, resultsHtml, winnerLine, setOverlay, NET,
   };
+  // 打开 host.html?g=游戏名 时，建好房间直接进那个游戏（首页的入口用）
+  const startTab = new URLSearchParams(location.search).get('g');
 
   $('create').addEventListener('click', createRoom);
   $('room').addEventListener('click', () => $('qrBig').classList.remove('hide'));
