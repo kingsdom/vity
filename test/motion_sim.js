@@ -1,6 +1,6 @@
 // 用物理模拟生成“手机传感器读数”，测动作识别（js/motion.js）的认对率、误触发和认出时刻。
 // 模拟：手机的朝向和位置按动作随时间变化（1 毫秒一步），再按 W3C 约定换算成手机读到的加速度、含重力加速度和转速，
-// 加上噪声、采样抖动、每个人不同的拿法、预摆和回摆、轴间串扰；还分别模拟“正负号反着”的手机（比如 iPhone）。
+// 加上噪声、采样抖动、每个人不同的拿法、预摆和回摆、轴间串扰；还分别模拟“正负号反着”的手机（比如 iPhone）和转速轴按老规范命名的浏览器。
 // 这是模拟，不是真人数据：它能查出逻辑错误、坐标和正负号错误，真实认对率要用动作实验室在真机上量。
 // 用法：node motion_sim.js [每种动作每个变体的次数，默认 60] [随机种子]
 'use strict';
@@ -177,7 +177,7 @@ function render(scene, who, conv, Mstart) {
     const wd = mv(Mt, W[i]).map((x, k) => x / D2R + who.gyroB[k] + gauss() * who.gyroN);
     const n = () => gauss() * who.accN;
     const A = acc.map((x) => conv.sAcc * (x + n())), AG = aig.map((x) => conv.sAcc * (x + n()));
-    out.push({ t: ts * 1000, acc: { x: A[0], y: A[1], z: A[2] }, aig: { x: AG[0], y: AG[1], z: AG[2] }, rot: { alpha: conv.sRot * wd[2], beta: conv.sRot * wd[0], gamma: conv.sRot * wd[1] }, M: Ms[i] });
+    out.push({ t: ts * 1000, acc: { x: A[0], y: A[1], z: A[2] }, aig: { x: AG[0], y: AG[1], z: AG[2] }, rot: conv.map === 'legacy' ? { alpha: conv.sRot * wd[2], beta: conv.sRot * wd[0], gamma: conv.sRot * wd[1] } : { alpha: conv.sRot * wd[0], beta: conv.sRot * wd[1], gamma: conv.sRot * wd[2] }, M: Ms[i] });
     ts += dtS + gauss() * 0.0015 * (who.hz === 60 ? 1 : 0.5);
   }
   return { samples: out, Mend: M };
@@ -185,7 +185,13 @@ function render(scene, who, conv, Mstart) {
 
 // ---------- 跑测试 ----------
 const ITEMS = [['swing', 'R'], ['swing', 'L'], ['swing', 'U'], ['swing', 'D'], ['punch', null], ['jump', null], ['twist', 'L'], ['twist', 'R']];
-const CONVS = [{ sAcc: 1, sRot: 1, name: '安卓约定' }, { sAcc: -1, sRot: 1, name: '加速度反号（iPhone 式）' }, { sAcc: 1, sRot: -1, name: '转速反号' }, { sAcc: -1, sRot: -1, name: '都反号' }];
+// 转速轴：现行 W3C 规范和 iOS Safari、安卓 Chrome 都是 alpha = 绕 x、beta = 绕 y、gamma = 绕 z（WebKit 源码 DeviceMotionClientIOS.mm 依次填 CoreMotion 的 x、y、z）。
+// 最早的模拟器照老规范写成 alpha = 绕 z，和识别代码犯了同一个错，所以模拟全过、真机全错。现在默认按现行规范，另加一个“老写法”的手机，验证校准能自己认出来。
+const CONVS = [
+  { sAcc: 1, sRot: 1, map: 'spec', name: '安卓约定' }, { sAcc: -1, sRot: 1, map: 'spec', name: '加速度反号（iPhone 式）' },
+  { sAcc: 1, sRot: -1, map: 'spec', name: '转速反号' }, { sAcc: -1, sRot: -1, map: 'spec', name: '都反号' },
+  { sAcc: -1, sRot: 1, map: 'legacy', name: '转速按老规范命名的浏览器' },
+];
 const key = (t, d) => t + (d ? '·' + d : '');
 
 function makeRec() {
@@ -220,7 +226,7 @@ for (const conv of CONVS) {
       const who = person();
       const { rec, ev } = makeRec();
       const cal = calibrate(rec, who, conv);
-      if (!rec.cal || rec.cal.sAcc !== conv.sAcc || rec.cal.sRot !== conv.sRot) { result.calFail++; continue; }
+      if (!rec.cal || rec.cal.sAcc !== conv.sAcc || rec.cal.sRot !== conv.sRot || rec.cal.map !== conv.map) { result.calFail++; continue; }
       rec.reset(); ev.length = 0;
       const sc0 = type === 'swing' ? swingScene(dir) : type === 'twist' ? twistScene(dir) : type === 'punch' ? punchScene() : jumpScene();
       const r = render(sc0, who, conv, who.R0);

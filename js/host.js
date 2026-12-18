@@ -126,6 +126,8 @@
       if (nick) { p.name = nick; p.conn.send({ t: 'hello', color: p.color, name: p.name }); refreshChips(); buildLatency(); }
     }
     if (m.t === 'hi') { p.calibrated = !!m.cal; emit('players'); }
+    // 动作实验室：手机录下的原始传感器数据，分块传回（见 js/lab.js 的“保存原始数据文件”）
+    if (m.t === 'raw' && Array.isArray(m.d)) emit('raw', { p, id: m.id, i: m.i | 0, n: m.n | 0, t0: +m.t0 || 0, cal: m.cal && typeof m.cal === 'object' ? m.cal : null, ua: String(m.ua || '').slice(0, 160), d: m.d });
     if (m.t === 'cal' && typeof m.phase === 'string') {
       p.calibrated = m.phase === 'done';
       emit('cal', { p, phase: m.phase, text: String(m.text || '').slice(0, 60) });

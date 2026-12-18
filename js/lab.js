@@ -28,6 +28,33 @@
   let recent = [];            // 最近认出的动作（试一试）
   let history = H.store.get('tg0-lab', []);
   let lastRes = null;
+  let raw = null;             // 最近一次测试的原始数据（只在内存里，太大不存历史）
+
+  // 手机传回的原始数据（分块）
+  H.on('raw', (m) => {
+    if (!raw || m.id !== raw.id || raw.done || m.i < 0 || m.i >= m.n || m.n > 5000) return;
+    if (!raw.parts[m.i]) { raw.parts[m.i] = m.d; raw.got++; }
+    raw.n = m.n; raw.t0 = m.t0; raw.cal = m.cal; raw.ua = m.ua;
+    if (raw.got === raw.n) { raw.done = true; if (H.mode === 'lab' && !run) render(); }
+  });
+  function rawFile() {
+    const r = raw, res = r.res;
+    return JSON.stringify({
+      kind: 'tg0-lab-raw', v: 1, res,
+      phone: { ua: r.ua, cal: r.cal, t0: r.t0 },
+      // 每帧：[相对 t0 的毫秒, 去重力加速度 x,y,z ×100, 含重力加速度 x,y,z ×100, rotationRate alpha,beta,gamma ×10]
+      samples: [].concat(...r.parts),
+    });
+  }
+  function saveRaw() {
+    const blob = new Blob([rawFile()], { type: 'application/json' });
+    const d = new Date(raw.id), pad = (x) => String(x).padStart(2, '0');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `tg0-lab-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
 
   function pickSubj() {
     const ps = H.players();
@@ -68,12 +95,17 @@
     const p = pickSubj(); if (!p || !p.calibrated) return;
     run = { p, plan: buildPlan(), idx: -1, trials: [], restEv: [], restN: 0, freeEv: [], t0: Date.now() };
     H.send(p, { t: 'mode', m: 'lab' });
+    H.send(p, { t: 'rec', on: true }); // 手机开始录原始数据，测完传回
     nextTrial();
   }
   function stopRun(finish) {
     if (!run) return;
     clearTimeout(run.timer); cancelAnimationFrame(run.raf);
-    if (finish) { lastRes = summarize(run); saveResult(lastRes); }
+    if (finish) {
+      lastRes = summarize(run); saveResult(lastRes);
+      raw = { id: lastRes.at, res: lastRes, parts: [], got: 0, n: null, done: false };
+      H.send(run.p, { t: 'rec', on: false, dump: true, id: lastRes.at });
+    } else H.send(run.p, { t: 'rec', on: false });
     run = null; render();
   }
   function nextTrial() {
@@ -128,10 +160,12 @@
     clearTimeout(run.timer); cancelAnimationFrame(run.raf);
     c.phase = 'done';
     const it = c.tr.it;
-    if (it.type === 'tilt') run.trials.push({ k: it.k, ok: c.tiltMs != null, ms: c.tiltMs ?? null, target: c.tr.target });
+    const w = [c.start, c.goAt, performance.now()].map(Math.round); // 休息开始、提示开始、结束（iPad 时钟，回放时换成手机时钟）
+    if (it.type === 'free') run.freeW = w;
+    if (it.type === 'tilt') run.trials.push({ k: it.k, ok: c.tiltMs != null, ms: c.tiltMs ?? null, target: c.tr.target, w });
     else if (it.type !== 'free') {
       const first = c.ev[0];
-      run.trials.push({ k: it.k, ok: !!first && match(it, first) && c.ev.length === 1, got: first ? NAME(first) : '没认出', extra: Math.max(0, c.ev.length - 1), ev: c.ev });
+      run.trials.push({ k: it.k, ok: !!first && match(it, first) && c.ev.length === 1, got: first ? NAME(first) : '没认出', extra: Math.max(0, c.ev.length - 1), ev: c.ev, w });
       if (!first) H.beep(220, 0.15, 'sawtooth', 0.12);
     }
     nextTrial();
@@ -159,7 +193,8 @@
       restEv: r.restEv.slice(0, 30),
       freePerMin: freeMin ? r.freeEv.length / freeMin : null, freeEv: r.freeEv.slice(0, 30),
       delayMed: delays.length ? delays[delays.length >> 1] : null, delayP95: delays.length ? delays[Math.min(delays.length - 1, Math.ceil(delays.length * 0.95) - 1)] : null,
-      trials: r.trials.map((t) => ({ k: t.k, ok: t.ok, got: t.got, extra: t.extra, ms: t.ms, target: t.target, f: t.ev && t.ev[0] ? t.ev[0].f : undefined, s: t.ev && t.ev[0] ? t.ev[0].strength : undefined })),
+      trials: r.trials.map((t) => ({ k: t.k, ok: t.ok, got: t.got, extra: t.extra, ms: t.ms, target: t.target, f: t.ev && t.ev[0] ? t.ev[0].f : undefined, s: t.ev && t.ev[0] ? t.ev[0].strength : undefined, w: t.w })),
+      freeW: r.freeW, off: r.p.off != null ? Math.round(r.p.off * 10) / 10 : null, // 手机时钟 = iPad 时钟 + off
       ua: navigator.userAgent.slice(0, 80),
     };
   }
@@ -226,12 +261,13 @@
         <div class="dim">试一试：随便做，认出的动作和“动作开始到 iPad 收到”的毫秒数会出现在这里</div>
         <div class="labLive">${live}</div>
         <div id="labTilt" class="dim">倾斜 —</div>
-        ${lastRes ? resultHtml(lastRes) + '<button id="labCopy">复制这次的数据</button> <span class="dim" id="labCopied"></span>' : ''}
+        ${lastRes ? resultHtml(lastRes) + '<button id="labCopy">复制这次的数据</button> <span class="dim" id="labCopied"></span>' + (raw && raw.res === lastRes ? (raw.done ? ' <button id="labRaw">保存原始数据文件</button><div class="dim">原始数据文件给 Claude 回放用：存到“文件”后，在 Claude Duet 里作为附件发过来。刷新页面就没了。</div>' : ' <span class="dim">原始数据传输中…</span>') : '') : ''}
         ${hist ? `<div class="dim" style="margin-top:12px">最近的测试</div><table class="labHist"><tr><th>时间</th><th>谁</th><th>认对</th><th>误触发</th><th></th></tr>${hist}</table>` : ''}
       </div></div>`;
     const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
     on('labCal', 'click', () => { calText = '看手机上的提示'; H.send(p, { t: 'mode', m: 'lab' }); H.send(p, { t: 'cal' }); render(); });
     on('labGo', 'click', startRun);
+    on('labRaw', 'click', saveRaw);
     on('labWho', 'click', (e) => { const b = e.target.closest('button'); if (b) { subj = ps.find((q) => q.i === +b.dataset.i) || subj; calText = ''; render(); } });
     on('labItems', 'click', (e) => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k; sel = sel.includes(k) ? sel.filter((x) => x !== k) : sel.concat(k); H.store.set('tg0-lab-sel', sel); render(); });
     on('labReps', 'click', (e) => { const b = e.target.closest('button'); if (!b) return; reps = +b.dataset.n; H.store.set('tg0-lab-reps', reps); render(); });
@@ -252,6 +288,8 @@
       g.fillStyle = '#f3f6ef'; g.font = '20px system-ui'; g.textAlign = 'center'; g.fillText(`${v > 0 ? '右' : '左'} ${Math.abs(v).toFixed(0)}°`, cx, cy - 6);
     }
   }
+
+  window.__tg0lab = { rawFile: () => (raw && raw.done ? rawFile() : null) }; // 测试脚本用
 
   // 不在测试时，实时显示倾斜读数
   setInterval(() => {

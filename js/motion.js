@@ -14,7 +14,13 @@
 // 每个一次性动作都带“动作开始的那一刻”（手机时钟），iPad 用 A2 的时钟同步换算，判定不受网络延迟影响。
 //
 // 为什么要校准：不同手机对传感器正负号的约定不一样（iPhone 和安卓的重力方向读数正好相反），
-// 拿法也因人而异。校准两步：屏幕朝上拿稳 1 秒（定出“上”是哪边），再向右挥一下（定出旋转方向）。
+// 拿法也因人而异。校准两步：屏幕朝上拿稳 1 秒（定出“上”是哪边），再向右挥一下（定出旋转方向，并核对转速轴）。
+//
+// 转速的三个名字对应哪根轴（12 月 18 日真机实测后改正）：
+//   W3C 现行规范和 iOS Safari、安卓 Chrome 的实际实现都是 alpha = 绕 x 轴、beta = 绕 y 轴、gamma = 绕 z 轴
+//   （x 向右、y 朝手机头、z 垂直屏幕朝外）。WebKit 源码 DeviceMotionClientIOS.mm 直接把 CoreMotion 的 x、y、z 依次填进 alpha、beta、gamma。
+//   老版本规范曾写成 alpha = 绕 z 轴，最早这个文件照老写法读，真机上就把“往上挑”认成左右挥、把扭腕认成上挑/下劈。
+//   为了不再被浏览器差异坑：校准时把向右挥的数据按两种读法都算一遍，取让这一挥最“水平”的读法，存进校准结果（cal.map）。
 'use strict';
 const Motion = (() => {
   const G = 9.81;
@@ -49,6 +55,12 @@ const Motion = (() => {
   const clamp1 = (x) => Math.max(-1, Math.min(1, x));
   const deg = (r) => r * 180 / Math.PI;
   const v3 = (o) => (o && o.x != null ? [+o.x || 0, +o.y || 0, +o.z || 0] : null);
+  // 把 rotationRate 的 alpha/beta/gamma 排成 [绕 x, 绕 y, 绕 z]（°/s）
+  const MAPS = {
+    spec: (r) => [+r.alpha || 0, +r.beta || 0, +r.gamma || 0],   // 现行规范和主流浏览器
+    legacy: (r) => [+r.beta || 0, +r.gamma || 0, +r.alpha || 0], // 老规范写法，留着给可能还这样实现的浏览器
+  };
+  const CAL_V = 2; // 校准格式版本：v1 没核对转速轴，真机上可能是错的，作废重校
 
   class Recognizer {
     // opt.onAction(a)：a = { type, dir, t, strength, f }；opt.cal：之前保存的校准结果
@@ -61,7 +73,7 @@ const Motion = (() => {
       this.gLP = null;
       this.reset();
     }
-    static validCal(c) { return !!(c && (c.sAcc === 1 || c.sAcc === -1) && (c.sRot === 1 || c.sRot === -1)); }
+    static validCal(c) { return !!(c && c.v === CAL_V && MAPS[c.map] && (c.sAcc === 1 || c.sAcc === -1) && (c.sRot === 1 || c.sRot === -1)); }
     reset() {
       this.pending = null; this.block = -1e9; this.armRot = true; this.riseOk = false; this.qF = null;
       this.ff = 0; this.ffT = 0; this.pushT = -1e9; this.stillSince = null; this.prevT = null;
@@ -90,18 +102,26 @@ const Motion = (() => {
       }
       if (c.phase === 'swing') {
         const U = c.U, R = norm(sub([1, 0, 0], sc(U, U[0]))), F = cross(U, R);
-        const comp = [dot(w, U), dot(w, R), dot(w, F)];
         if (!c.armed) { if (len(w) < P.rearmRot) c.armed = true; return; }
-        if (!c.buf) { if (len(w) > P.swingOn) c.buf = [comp]; return; }
-        c.buf.push(comp);
+        // 两种读法各算一份“绕上 / 绕右 / 绕前”的转速（转速大小和读法无关，起点判断只用大小）
+        const comps = {};
+        for (const k of Object.keys(MAPS)) { const v = MAPS[k](s.rr); comps[k] = [dot(v, U), dot(v, R), dot(v, F)]; }
+        if (!c.buf) { if (len(w) > P.swingOn) c.buf = [comps]; return; }
+        c.buf.push(comps);
         if (c.buf.length < P.classifyN) return;
-        const sum = c.buf.reduce((x, y) => [x[0] + y[0], x[1] + y[1], x[2] + y[2]], [0, 0, 0]);
-        c.buf = null; c.armed = false;
-        const [Y, Pt, Rl] = sum.map(Math.abs);
+        const buf = c.buf; c.buf = null; c.armed = false;
+        // 取让这一挥最“水平”（绕竖直轴的份额最大）的读法
+        let best = null;
+        for (const k of Object.keys(MAPS)) {
+          const sum = buf.reduce((x, b) => [x[0] + b[k][0], x[1] + b[k][1], x[2] + b[k][2]], [0, 0, 0]);
+          const share = Math.abs(sum[0]) / (len(sum) || 1);
+          if (!best || share > best.share) best = { k, sum, share };
+        }
+        const [Y, Pt, Rl] = best.sum.map(Math.abs);
         if (Y < 1.3 * Math.max(Pt, Rl)) { this.onCal({ phase: 'swing', text: '要水平地左右挥，再向右挥一次' }); return; }
         // 按右手定则，从上往下看顺时针转（向右扫）时绕“上”轴的转速为负
-        const sRot = sum[0] < 0 ? 1 : -1;
-        this.cal = { sAcc: c.sAcc, sRot, v: 1 };
+        const sRot = best.sum[0] < 0 ? 1 : -1;
+        this.cal = { sAcc: c.sAcc, sRot, map: best.k, v: CAL_V };
         this.state.calibrated = true; this.calRun = null; this.reset();
         this.onCal({ phase: 'done', text: '校准好了', cal: this.cal });
       }
@@ -113,10 +133,10 @@ const Motion = (() => {
       const aigRaw = v3(s.aig) || [0, 0, 0];
       const accRaw = v3(s.acc);
       const rr = s.rot || {};
-      const wRaw = [+rr.beta || 0, +rr.gamma || 0, +rr.alpha || 0]; // 绕 x、y、z 轴
+      const wRaw = MAPS[(this.cal && this.cal.map) || 'spec'](rr); // [绕 x, 绕 y, 绕 z]
       const t = s.t;
       if (this.calRun) {
-        this._calStep({ t, aig: aigRaw, w: wRaw });
+        this._calStep({ t, aig: aigRaw, w: wRaw, rr });
         return this.state;
       }
       if (!this.cal) return this.state;
@@ -211,6 +231,6 @@ const Motion = (() => {
     }
   }
 
-  return { Recognizer, P, label, NAMES };
+  return { Recognizer, P, label, NAMES, MAPS, CAL_V };
 })();
 if (typeof module !== 'undefined') module.exports = Motion;

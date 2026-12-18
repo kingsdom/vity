@@ -26,12 +26,18 @@ function page(file, query, name) {
       class PC extends wrtc.RTCPeerConnection { dispatchEvent(ev) { if (ev && ev.type === 'icecandidate') ev = { type: 'icecandidate', candidate: ev.candidate, target: this }; return super.dispatchEvent(ev); } }
       Object.assign(w, { RTCPeerConnection: PC, RTCSessionDescription: wrtc.RTCSessionDescription, RTCIceCandidate: wrtc.RTCIceCandidate });
       w.fetch = (...a) => fetch(...a); w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
-      const _ls = {}; Object.defineProperty(w, 'localStorage', { configurable: true, value: { getItem: (k) => (k in _ls ? _ls[k] : null), setItem: (k, v) => { _ls[k] = String(v); }, removeItem: (k) => { delete _ls[k]; } } });
+      const _ls = {};
+      // 手机上留着一份旧格式（v1，没核对转速轴）的校准：新代码应当作废，要求重新校准
+      if (name === '手机') _ls['tg0-motion-cal'] = JSON.stringify({ sAcc: -1, sRot: -1, v: 1 });
+      Object.defineProperty(w, 'localStorage', { configurable: true, value: { getItem: (k) => (k in _ls ? _ls[k] : null), setItem: (k, v) => { _ls[k] = String(v); }, removeItem: (k) => { delete _ls[k]; } } });
       Object.defineProperty(w, 'isSecureContext', { value: true, configurable: true });
       w.ResizeObserver = class { constructor(f) { this.f = f; } observe() { setTimeout(() => this.f([]), 0); } disconnect() {} };
       const noop = new Proxy(function () {}, { get: (t, k) => (k === 'measureText' ? () => ({ width: 10 }) : noop), apply: () => noop, set: () => true });
       w.HTMLCanvasElement.prototype.getContext = () => noop;
       w.AudioContext = class { constructor() { this.currentTime = 0; this.destination = {}; } resume() {} createOscillator() { return { frequency: {}, connect: (x) => x, start() {}, stop() {} }; } createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (x) => x }; } };
+      w.URL.createObjectURL = (blob) => { w.__blob = blob; return 'blob:test'; }; w.URL.revokeObjectURL = () => {};
+      const _click = w.HTMLAnchorElement.prototype.click;   // jsdom 不会真的下载：记下文件名
+      w.HTMLAnchorElement.prototype.click = function () { if (this.download) { w.__download = this.download; return; } return _click.call(this); };
       w.navigator.clipboard = { writeText: (t) => { w.__copied = t; return Promise.resolve(); } };
       let Real = null;
       Object.defineProperty(w, 'Peer', {
@@ -90,7 +96,8 @@ function startFeeder(P) {
   const feeder = startFeeder(P);
   await until(() => H.HOST.players().length === 1, 15000, '手机连上');
   const p = H.HOST.players()[0];
-  console.log('✓ 手机经真实 WebRTC 连上，未校准：calibrated =', p.calibrated);
+  console.log('✓ 手机经真实 WebRTC 连上；手机上存的旧格式校准已作废，calibrated =', p.calibrated);
+  if (p.calibrated) throw new Error('旧格式（v1）校准应该作废，要求重新校准');
 
   // 收集 iPad 收到的动作
   const acts = []; H.HOST.on('act', (a) => acts.push(a));
@@ -111,7 +118,7 @@ function startFeeder(P) {
   await sleep(300);
   const cal = JSON.parse(P.localStorage.getItem('tg0-motion-cal'));
   console.log('✓ 校准完成，学到的正负号', JSON.stringify(cal), '（喂的是 iPhone 式：加速度反号）；iPad：', labTxt().match(/校准好了[^ ]*/)?.[0]);
-  if (!cal || cal.sAcc !== -1 || cal.sRot !== 1) throw new Error('校准学错了正负号');
+  if (!cal || cal.sAcc !== -1 || cal.sRot !== 1 || cal.map !== 'spec' || cal.v !== 2) throw new Error('校准学错了正负号或转速轴');
 
   // ---------- 试一试：随便挥一下，应出现在“试一试”里 ----------
   acts.length = 0; act(SIM.swingScene('L'));
@@ -165,6 +172,20 @@ function startFeeder(P) {
   const data = JSON.parse(H.__copied);
   console.log(`✓ 复制的数据：认对 ${(data.acc * 100).toFixed(0)}%，休息时乱认 ${data.restFalse} 次/${data.restN} 段，自由活动认出 ${data.freeEv.length} 个，延迟中位数 ${data.delayMed}ms p95 ${data.delayP95}ms，共 ${data.trials.length} 条试次，带特征 ${data.trials.filter((t) => t.f).length} 条`);
   console.log('  休息时乱认：', JSON.stringify(data.restEv), '；各动作延迟中位数：', Object.entries(data.per).map(([k, v]) => `${k} ${v.delayMed ?? '—'}`).join('，'));
+  // ---------- 原始数据：手机传回 → 保存文件 → 用 replay.js 回放，结果应和当时一致 ----------
+  await until(() => btn('labRaw'), 15000, '原始数据传回、出现“保存原始数据文件”');
+  btn('labRaw').click(); await sleep(100);
+  if (!/^tg0-lab-\d{8}-\d{4}\.json$/.test(H.__download || '')) throw new Error('保存原始数据文件没触发下载：' + H.__download);
+  const rawTxt = H.__tg0lab.rawFile();
+  const rawJ = JSON.parse(rawTxt);
+  const rawPath = path.join(require('os').tmpdir(), 'tg0-lab-raw-e2e.json');
+  fs.writeFileSync(rawPath, rawTxt);
+  const secs = (rawJ.samples[rawJ.samples.length - 1][0] - rawJ.samples[0][0]) / 1000;
+  console.log(`✓ 原始数据：${rawJ.samples.length} 帧 / ${secs.toFixed(0)} 秒（约 ${Math.round(rawJ.samples.length / secs)} 帧/秒），文件 ${(rawTxt.length / 1024).toFixed(0)} KB，手机校准 ${JSON.stringify(rawJ.phone.cal)}`);
+  const out = require('child_process').execFileSync(process.execPath, [path.join(D, 'test', 'replay.js'), rawPath], { encoding: 'utf8' });
+  console.log('  ' + out.trim().split('\n').join('\n  '));
+  const ag = out.match(/一致：(\d+)\/(\d+)/);
+  if (!ag || +ag[1] / +ag[2] < 0.9) throw new Error('回放结果和实验室当时的判定差太多，回放不可信');
   const hist = JSON.parse(H.localStorage.getItem('tg0-lab'));
   console.log('✓ 历史记录存了', hist.length, '次');
 

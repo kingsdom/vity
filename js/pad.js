@@ -19,6 +19,10 @@
   const loadCal = () => { try { return JSON.parse(localStorage.getItem('tg0-motion-cal')); } catch (_) { return null; } };
   const motion = new Motion.Recognizer({ cal: loadCal(), onAction: onAction, onCal: onCal });
   let lastAct = null;
+  // 动作实验室录原始数据：iPad 开始测试时让手机开录，测完要回去，方便在电脑上回放、对着真人动作调识别。最多录 7 分钟。
+  const rec = { on: false, t0: 0, s: [] };
+  const REC_MAX = 60 * 60 * 7 * 2; // 约 7 分钟（按每秒 120 帧算的上限）
+  const q = (v, k) => (v == null || !isFinite(v) ? null : Math.round(v * k));
 
   $('code').value = code;
   try { $('nick').value = localStorage.getItem('tg0-nick') || ''; } catch (_) {}
@@ -53,6 +57,11 @@
     }
     if (r < SWING_T * 0.5) swingArmed = true;
 
+    if (rec.on && rec.s.length < REC_MAX) {
+      // 一帧 10 个数：时刻（毫秒，相对开录）、去重力加速度 ×100、含重力加速度 ×100、转速 alpha/beta/gamma ×10，都是浏览器给的原样读数
+      const ac = acc || {}, g = e.accelerationIncludingGravity || {};
+      rec.s.push([Math.round(now - rec.t0), q(ac.x, 100), q(ac.y, 100), q(ac.z, 100), q(g.x, 100), q(g.y, 100), q(g.z, 100), q(rr.alpha, 10), q(rr.beta, 10), q(rr.gamma, 10)]);
+    }
     const st = motion.feed({ t: now, acc: e.acceleration, aig: e.accelerationIncludingGravity, rot: e.rotationRate });
     if (connected) NET.send(link, [T.FRAME, seq, +a.toFixed(2), Math.round(r), Math.round(dt * 10) / 10, st.tilt, st.pitch, st.still ? 1 : 0]);
   }
@@ -153,6 +162,21 @@
     if (m.t === 'fb') onFeedback(m);
     if (m.t === 'round-end') askRating(m);
     if (m.t === 'cal') motion.startCal();
+    if (m.t === 'rec') {
+      if (m.on) { rec.on = true; rec.s = []; rec.t0 = performance.now(); }
+      else { rec.on = false; if (m.dump) dumpRaw(m.id); }
+    }
+  }
+  // PeerJS 的 JSON 通道一条消息不能超过约 16KB，所以每块 100 帧（约 5KB）；发送缓冲积压时等一等再发
+  async function dumpRaw(id) {
+    const s = rec.s; rec.s = [];
+    const CH = 100, n = Math.max(1, Math.ceil(s.length / CH));
+    for (let i = 0; i < n; i++) {
+      const c = link.conn;
+      if (!c || !c.open) return;
+      while (c.dataChannel && c.dataChannel.bufferedAmount > 256 * 1024) await new Promise((r) => setTimeout(r, 30));
+      c.send({ t: 'raw', id, i, n, t0: rec.t0, cal: motion.cal, ua: navigator.userAgent.slice(0, 160), d: s.slice(i * CH, (i + 1) * CH) });
+    }
   }
   // iPad 发来的即时反馈：判定、分数、连击、名次
   function onFeedback(m) {

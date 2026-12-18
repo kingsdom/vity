@@ -5,7 +5,8 @@
     "e2e": "node e2e.js \"$(cd .. && pwd)\"",
     "camera": "node camera_replay.js \"$(cd .. && pwd)\"",
     "sim": "node motion_sim.js",
-    "lab": "node lab_e2e.js \"$(cd .. && pwd)\""
+    "lab": "node lab_e2e.js \"$(cd .. && pwd)\"",
+    "replay": "node replay.js"
   },
   "devDependencies": {
     "@roamhq/wrtc": "0.10.0",
