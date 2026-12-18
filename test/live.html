@@ -16,7 +16,7 @@ iframe{width:100%;height:100%;border:2px solid #2a3d31;border-radius:8px;backgro
 <body>
 <!-- 在真浏览器里跑：1 个 iPad 页 + 2 个手机页放在同一页的 iframe 里，走公共配对服务器和真实 WebRTC。
      手机的动作传感器用脚本模拟（往手机页发 devicemotion 事件），其余全是原样页面代码。 -->
-<header><b>真浏览器自检</b><button id="run">开始自检</button><span id="st">点按钮开始，大约 2 分钟</span></header>
+<header><b>真浏览器自检</b><button id="run">开始自检</button><button id="probe">只测 WebRTC</button><span id="st">点按钮开始，大约 2 分钟</span></header>
 <iframe id="host" src="../host.html"></iframe>
 <iframe id="p0" src="about:blank"></iframe>
 <iframe id="p1" src="about:blank"></iframe>
@@ -30,6 +30,21 @@ const until = async (f, ms, what) => { const t0 = Date.now(); while (Date.now() 
 const txt = (w, id) => (w.document.getElementById(id) || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim();
 function motion(w, a, r) { const e = new w.Event('devicemotion'); e.acceleration = { x: a, y: 0, z: 0 }; e.rotationRate = { alpha: r, beta: 0, gamma: 0 }; w.dispatchEvent(e); }
 function loadPad(el, url) { return new Promise((res) => { el.onload = () => res(el.contentWindow); el.src = url; }); }
+
+
+async function rtcProbe() {
+  // 不经任何服务器：同一页里两个 WebRTC 端点直接互连，看这个浏览器本身能不能打通数据通道
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection(), kinds = [];
+  a.onicecandidate = (e) => { if (e.candidate) { kinds.push(e.candidate.type + '/' + (e.candidate.address || '?')); b.addIceCandidate(e.candidate); } };
+  b.onicecandidate = (e) => e.candidate && a.addIceCandidate(e.candidate);
+  const ch = a.createDataChannel('t');
+  const opened = new Promise((r) => { ch.onopen = () => r(true); setTimeout(() => r(false), 8000); });
+  await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
+  const ok = await opened; a.close(); b.close();
+  return { ok, kinds: kinds.join(', ') || '没有任何候选地址' };
+}
+$('probe').addEventListener('click', async () => { const r = await rtcProbe(); out((r.ok ? '✓' : '✗') + ' 本机 WebRTC 直连' + (r.ok ? '通了' : '不通') + '；候选地址：' + r.kinds); });
 
 $('run').addEventListener('click', async () => {
   $('run').disabled = true; $('log').textContent = '';
