@@ -15,6 +15,11 @@
   let lastJolt = -1e9, lastSwing = -1e9, joltArmed = true, swingArmed = true;
   let evCount = 0, hz = 0, connected = false, wakeLock = null, roundId = null, lastPing = 0, stale = false;
 
+  // 动作识别（js/motion.js）：校准结果存在这台手机上，换手机或换拿法可在 iPad 上点“重新校准”
+  const loadCal = () => { try { return JSON.parse(localStorage.getItem('tg0-motion-cal')); } catch (_) { return null; } };
+  const motion = new Motion.Recognizer({ cal: loadCal(), onAction: onAction, onCal: onCal });
+  let lastAct = null;
+
   $('code').value = code;
   try { $('nick').value = localStorage.getItem('tg0-nick') || ''; } catch (_) {}
   if (code) $('code').classList.add('hide');
@@ -48,7 +53,8 @@
     }
     if (r < SWING_T * 0.5) swingArmed = true;
 
-    if (connected) NET.send(link, [T.FRAME, seq, +a.toFixed(2), Math.round(r), Math.round(dt * 10) / 10]);
+    const st = motion.feed({ t: now, acc: e.acceleration, aig: e.accelerationIncludingGravity, rot: e.rotationRate });
+    if (connected) NET.send(link, [T.FRAME, seq, +a.toFixed(2), Math.round(r), Math.round(dt * 10) / 10, st.tilt, st.pitch, st.still ? 1 : 0]);
   }
 
   setInterval(() => {
@@ -106,7 +112,7 @@
       clearTimeout(link.dialTimer);
       connected = true;
       link.fast = NET.openFast(conn, onFast);
-      conn.send({ t: 'hi', ua: navigator.userAgent.slice(0, 120), nick: $('nick').value.trim().slice(0, 8) });
+      conn.send({ t: 'hi', ua: navigator.userAgent.slice(0, 120), nick: $('nick').value.trim().slice(0, 8), cal: !!motion.cal });
       $('join').classList.add('hide'); $('play').classList.remove('hide'); $('retry').classList.add('hide');
       setNet('已连接');
       pollPath();
@@ -146,6 +152,7 @@
     if (m.t === 'msg') $('sub2').textContent = m.text;
     if (m.t === 'fb') onFeedback(m);
     if (m.t === 'round-end') askRating(m);
+    if (m.t === 'cal') motion.startCal();
   }
   // iPad 发来的即时反馈：判定、分数、连击、名次
   function onFeedback(m) {
@@ -173,6 +180,23 @@
     }
     if (m.k === 'finish') { $('hint2').textContent = '到终点了！'; $('sub2').textContent = m.text; flash(color); buzz(80); }
   }
+  // 认出一个动作：带着“动作开始的那一刻”（手机时钟）发给 iPad
+  function onAction(act) {
+    if (connected) NET.send(link, [T.ACT, seq, act.type, act.dir || '', act.strength, act.t, act.f || []]);
+    if (mode === 'lab' && act.type !== 'still') {
+      lastAct = act;
+      $('score').textContent = Motion.label(act); $('score').classList.remove('hide');
+      flash(color);
+    }
+  }
+  // 校准过程：提示显示在手机上，同时告诉 iPad
+  function onCal(c) {
+    if (c.phase === 'done') { try { localStorage.setItem('tg0-motion-cal', JSON.stringify(c.cal)); } catch (_) {} buzz(60); flash(color); }
+    $('hint2').textContent = c.phase === 'done' ? '校准好了' : c.text;
+    $('sub2').textContent = c.phase === 'done' ? '看 iPad 上的提示做动作' : '像遥控器一样拿：屏幕朝上，手机头朝 iPad';
+    if (link.conn && link.conn.open) link.conn.send({ t: 'cal', phase: c.phase, text: c.text });
+  }
+
   // 安卓手机会震一下；iPhone 的 Safari 不支持震动，这一行在 iPhone 上什么也不做
   function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (_) {} }
 
@@ -181,6 +205,7 @@
     swing: ['像握球拍一样挥', '球落到击球线时挥动手机，抓紧手机'],
     race: ['使劲摇！', '摇得越快，车跑得越快'],
     latency: ['用笔敲一下手机侧面', '或者手指点屏幕。手机和 iPad 都会闪白'],
+    lab: ['看 iPad 上的提示', '像遥控器一样拿：屏幕朝上，手机头朝 iPad。认出的动作会显示在这里'],
   };
   function setMode(m, msg) {
     mode = m;

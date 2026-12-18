@@ -8,7 +8,9 @@ const NET = (() => {
   const FAST_ID = 100;                      // 双方约定的 negotiated 通道 ID
 
   // 消息类型（快速通道上的数组，第一个元素是类型）
-  const T = { FRAME: 1, PING: 2, PONG: 3, JOLT: 4, TAP: 5, SWING: 6 };
+  const T = { FRAME: 1, PING: 2, PONG: 3, JOLT: 4, TAP: 5, SWING: 6, ACT: 7 };
+  // ACT：[7, 序号, 动作, 方向, 力度, 动作开始时刻（手机时钟）, 特征]，见 js/motion.js
+  // FRAME：[1, 序号, 加速度大小, 转速大小, 帧间隔, 左右倾斜°, 抬头°, 是否静止]（后三个在校准后才有）
 
   function roomPeerId(code) { return PREFIX + code; }
 

@@ -6,11 +6,19 @@
   const T = NET.T;
   const COLORS = ['#ffd23f', '#4cc9f0', '#ff6b9a', '#7bd88f'];
   const NAMES = ['黄队', '蓝队', '粉队', '绿队'];
-  const TABS = [['swing', '挥拍'], ['race', '摇晃竞速'], ['latency', '延迟测量'], ['log', '记录']];
+  const TABS = [['swing', '挥拍'], ['race', '摇晃竞速'], ['lab', '动作实验室'], ['latency', '延迟测量'], ['log', '记录']];
   const slots = [null, null, null, null];
   const players = () => slots.filter(Boolean);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let peer = null, code = '', mode = 'lobby', audio = null, pingId = 0;
+
+  // ---------- 给游戏用的动作接口 ----------
+  // HOST.on('act', fn)：手机认出一个动作时调用 fn({ p, type, dir, strength, tPhone, tHost, recvAt, f })
+  //   tHost = 动作开始的那一刻换算成 iPad 时钟（performance.now()），判定时用它就不受网络延迟影响
+  // HOST.on('cal', fn)：手机校准进度；HOST.on('mode', fn)：切换页面；HOST.on('players', fn)：玩家变化
+  // 连续量直接读玩家对象：p.tilt（左右倾斜°，右倾为正）、p.pitch（抬头°）、p.still、p.calibrated
+  const hub = {};
+  const emit = (ev, x) => (hub[ev] || []).forEach((fn) => { try { fn(x); } catch (e) { console.error(e); } });
 
   // ---------- 存储（只存在这台 iPad 的浏览器里） ----------
   const store = {
@@ -79,6 +87,7 @@
       seen: performance.now(), rtts: [], arrive: [], syncs: [], off: null, oneWay: [], rawOffsets: [], lastArr: 0, frameCnt: 0, hz: 0, a: 0, path: null, jolts: 0, taps: 0,
       swingAt: -1e9, offsets: [], score: 0, perfect: 0, good: 0, bad: 0, miss: 0, left: 0, next: 0,
       x: 0, v: 0, finish: null, cell: null,
+      tilt: null, pitch: null, still: false, calibrated: false,
     };
     slots[i] = p;
     p.fast = NET.openFast(conn, (m) => onFast(p, m));
@@ -116,6 +125,11 @@
       if (nick && players().some((q) => q !== p && q.name === nick)) nick += '·' + p.team.slice(0, 1);
       if (nick) { p.name = nick; p.conn.send({ t: 'hello', color: p.color, name: p.name }); refreshChips(); buildLatency(); }
     }
+    if (m.t === 'hi') { p.calibrated = !!m.cal; emit('players'); }
+    if (m.t === 'cal' && typeof m.phase === 'string') {
+      p.calibrated = m.phase === 'done';
+      emit('cal', { p, phase: m.phase, text: String(m.text || '').slice(0, 60) });
+    }
     if (m.t === 'rate') {
       const row = logRows.find((r) => r.id === m.id && r.slot === p.i);
       if (row) { row.rate = Math.max(1, Math.min(5, m.v | 0)); store.set('tg0-log', logRows); if (mode === 'log') drawLog(); }
@@ -141,12 +155,20 @@
         p.frameCnt++;
         if (p.lastArr) NET.pushCap(p.arrive, now - p.lastArr, 300);
         p.lastArr = now; p.a = +m[2] || 0;
+        if (m.length > 5) { p.tilt = m[5] == null ? null : +m[5]; p.pitch = m[6] == null ? null : +m[6]; p.still = !!m[7]; }
         if (mode === 'race') raceFrame(p, +m[4] || 16.7);
         break;
       }
       case T.SWING: oneWay(p, now, m[3]); onSwing(p, now, m[3]); break;
       case T.JOLT: p.jolts++; latFlash(p); oneWay(p, now, m[2]); break;
       case T.TAP: p.taps++; latFlash(p); oneWay(p, now, m[2]); break;
+      case T.ACT: {
+        const tPhone = +m[5];
+        if (typeof m[2] !== 'string') break;
+        oneWay(p, now, tPhone);
+        emit('act', { p, type: m[2].slice(0, 12), dir: String(m[3] || '').slice(0, 2), strength: +m[4] || 0, tPhone, tHost: toHost(p, tPhone), recvAt: now, f: Array.isArray(m[6]) ? m[6].slice(0, 8).map(Number) : [] });
+        break;
+      }
     }
   }
 
@@ -162,12 +184,14 @@
     $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-k="${k}" class="${k === m ? 'on' : ''}">${l}</button>`).join('');
     $('lat').classList.toggle('hide', m !== 'latency');
     $('log').classList.toggle('hide', m !== 'log');
-    cv.classList.toggle('hide', m === 'latency' || m === 'log');
+    $('labv').classList.toggle('hide', m !== 'lab');
+    cv.classList.toggle('hide', m === 'latency' || m === 'log' || m === 'lab');
     swing.state = 'idle'; race.state = 'idle';
     players().forEach((p) => p.conn.send({ t: 'mode', m: phoneMode() }));
     if (m === 'latency') buildLatency();
     if (m === 'log') drawLog();
     setOverlay();
+    emit('mode', m);
   }
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.k); });
 
@@ -214,6 +238,7 @@
   }
 
   function refreshChips() {
+    emit('players');
     $('players').innerHTML = players().map((p) => {
       const r = NET.median(p.rtts);
       return `<div class="chip"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}<span class="dim">${NET.pathLabel(p.path)}${isNaN(r) ? '' : ' · 往返 ' + r.toFixed(0) + 'ms'}</span></div>`;
@@ -690,6 +715,12 @@
   requestAnimationFrame(loop);
   // 给 test/ 里的验证脚本看内部状态用（只读用途，不影响游戏）
   window.__tg0 = { swing, race, players, cfg, LEVELS };
+  window.HOST = {
+    on(ev, fn) { (hub[ev] = hub[ev] || []).push(fn); },
+    players, toHost, beep, store, esc,
+    send(p, msg) { try { p.conn.send(msg); } catch (_) {} },
+    get mode() { return mode; },
+  };
 
   $('create').addEventListener('click', createRoom);
   $('room').addEventListener('click', () => $('qrBig').classList.remove('hide'));

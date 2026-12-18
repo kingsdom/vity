@@ -3,7 +3,9 @@
   "private": true,
   "scripts": {
     "e2e": "node e2e.js \"$(cd .. && pwd)\"",
-    "camera": "node camera_replay.js \"$(cd .. && pwd)\""
+    "camera": "node camera_replay.js \"$(cd .. && pwd)\"",
+    "sim": "node motion_sim.js",
+    "lab": "node lab_e2e.js \"$(cd .. && pwd)\""
   },
   "devDependencies": {
     "@roamhq/wrtc": "0.10.0",
