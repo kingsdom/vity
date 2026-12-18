@@ -31,3 +31,8 @@ cd test && npm install && node camera_replay.js "$(cd .. && pwd)"
 - iPad Safari 上 MediaPipe 用 GPU 的实际帧率和识别延迟。
 - 真实 Wi‑Fi 的抖动和丢包。
 - `native/` 的 Swift 代码：需要 Mac 上的 Xcode 编译。
+
+## 真浏览器自检（test/live.html）
+
+在线打开 `https://kingsdom.github.io/vity/test/live.html`，点“开始自检”：同一页里放 1 个 iPad 页和 2 个手机页，走公共配对服务器和真实 WebRTC，手机的动作传感器用脚本模拟，跑完一局挥拍和一局竞速。点“只测 WebRTC”只看这个浏览器本身能不能打通数据通道。
+注意：有些云端或公司浏览器关掉了 WebRTC，这时“只测 WebRTC”会显示没有候选地址，自检会卡在“两台手机连上”，这是浏览器的限制，不是代码问题。

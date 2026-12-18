@@ -93,7 +93,17 @@
   function dial() {
     const conn = link.peer.connect(NET.roomPeerId(code), { reliable: true, serialization: 'json' });
     link.conn = conn;
+    // 配对服务器找到了房间，但手机和 iPad 之间直连打不通时，WebRTC 不会报错，只会一直等。
+    // 12 秒还没通就明说原因，不让人对着“正在连接…”干等。
+    clearTimeout(link.dialTimer);
+    link.dialTimer = setTimeout(() => {
+      if (connected || link.conn !== conn) return;
+      try { conn.close(); } catch (_) {}
+      showErr('连不上 iPad。请确认手机和 iPad 连的是同一个 Wi-Fi，路由器没开“访客网络/AP 隔离”，然后再点开始。');
+      setNet('未连接');
+    }, 12000);
     conn.on('open', () => {
+      clearTimeout(link.dialTimer);
       connected = true;
       link.fast = NET.openFast(conn, onFast);
       conn.send({ t: 'hi', ua: navigator.userAgent.slice(0, 120), nick: $('nick').value.trim().slice(0, 8) });
