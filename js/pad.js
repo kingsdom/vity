@@ -232,6 +232,7 @@
     if (c.phase === 'grav') { buzz(60); flash(color); $('hint2').textContent = '好了'; $('sub2').textContent = '看 iPad'; if (link.conn && link.conn.open) link.conn.send({ t: 'cal', phase: c.phase, text: c.text }); return; }
     if (c.phase === 'hold' && c.quick) { $('hint2').textContent = '屏幕朝上，拿稳 1 秒'; $('sub2').textContent = '像遥控器一样拿，手机头朝 iPad'; if (link.conn && link.conn.open) link.conn.send({ t: 'cal', phase: 'hold', quick: 1, text: c.text }); return; }
     if (c.phase === 'done') { try { localStorage.setItem('tg0-motion-cal', JSON.stringify(c.cal)); } catch (_) {} buzz(60); flash(color); }
+    else if (c.ok) buzz(40); // 上一步记下了，震一下再提示下一步
     $('hint2').textContent = c.phase === 'done' ? '校准好了' : c.text;
     $('sub2').textContent = c.phase === 'done' ? '看 iPad 上的提示做动作' : '像遥控器一样拿：屏幕朝上，手机头朝 iPad';
     if (link.conn && link.conn.open) link.conn.send({ t: 'cal', phase: c.phase, text: c.text });

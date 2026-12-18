@@ -17,12 +17,13 @@ if (J.kind !== 'tg0-lab-raw') { console.error('不是实验室原始数据文件
 const res = J.res, ph = J.phone;
 const cal = Object.assign({}, ph.cal || {});
 if (mapArg) cal.map = mapArg;
-if (!Motion.Recognizer.validCal(cal)) { console.error('文件里的校准无效：', JSON.stringify(ph.cal)); process.exit(2); }
+// 12 月 19 日前录的文件里是旧格式校准（没记四种挥法的样子）：照样回放，挥的方向按后备规则（上下/左右要一方明显占优）认
+if (!Motion.Recognizer.validCal(cal, true)) { console.error('文件里的校准无效：', JSON.stringify(ph.cal)); process.exit(2); }
 const off = res.off || 0; // 手机时钟 = iPad 时钟 + off
 
 const ev = [];
 let nowT = 0; // 发出动作时的时刻（和实验室按“收到时刻”归段一致；静止的 t 是开始静止的时刻，要等 0.7 秒才发出）
-const rec = new Motion.Recognizer({ cal, onAction: (a) => ev.push(Object.assign({}, a, { at: nowT })) });
+const rec = new Motion.Recognizer({ cal, calLoose: true, onAction: (a) => ev.push(Object.assign({}, a, { at: nowT })) });
 const v = (x, y, z, k) => (x == null ? null : { x: x / k, y: y / k, z: z / k });
 for (const s of J.samples) {
   nowT = ph.t0 + s[0];

@@ -113,15 +113,27 @@ function startFeeder(P) {
   btn('labCal').click();
   await until(() => /向右挥一下/.test(labTxt()), 6000, '校准第 1 步（拿稳）通过');
   console.log('✓ 校准第 1 步拿稳通过，iPad 显示：', labTxt().match(/向右挥一下[^ ]*/)[0]);
-  await sleep(300); play(SIM.swingScene('R'));
-  await until(() => p.calibrated, 6000, '校准第 2 步（向右挥）');
+  // 之后照手机提示依次向右挥、向左挥、往上挑、往下劈（每一步提示出来再做；被要求重做也照做）
+  const SAY = { R: /向右挥一下/, L: /向左挥一下/, U: /往上挑一下/, D: /往下劈一下/ };
+  const calSteps = []; let calMsgs = 0; H.HOST.on('cal', () => calMsgs++);
+  for (let k = 0; k < 10 && !p.calibrated; k++) {
+    const d = Object.keys(SAY).find((x) => SAY[x].test(labTxt()));
+    if (!d) throw new Error('校准提示看不懂：' + labTxt().slice(0, 80));
+    calSteps.push(d);
+    await sleep(300); act(SIM.swingScene(d, who.style[d]));
+    const before = calMsgs;
+    await until(() => p.calibrated || calMsgs > before, 6000, '校准这一步（' + d + '）有回应');
+    await sleep(200);
+  }
+  await until(() => p.calibrated, 6000, '校准挥动几步');
+  console.log('✓ 校准挥动按提示做了', calSteps.join(' → '), `（这个模拟的人是${who.human ? '真人式挥法：先蓄力、带侧向' : '干净挥法'}）`);
   await sleep(300);
   const cal = JSON.parse(P.localStorage.getItem('tg0-motion-cal'));
   console.log('✓ 校准完成，学到的正负号', JSON.stringify(cal), '（喂的是 iPhone 式：加速度反号）；iPad：', labTxt().match(/校准好了[^ ]*/)?.[0]);
-  if (!cal || cal.sAcc !== -1 || cal.sRot !== 1 || cal.map !== 'spec' || cal.v !== 2) throw new Error('校准学错了正负号或转速轴');
+  if (!cal || cal.sAcc !== -1 || cal.sRot !== 1 || cal.map !== 'spec' || cal.v !== 3 || !cal.protos || !cal.protos.D) throw new Error('校准学错了正负号、转速轴，或没记下四种挥法');
 
   // ---------- 试一试：随便挥一下，应出现在“试一试”里 ----------
-  acts.length = 0; act(SIM.swingScene('L'));
+  acts.length = 0; act(SIM.swingScene('L', who.style.L));
   await until(() => acts.some((a) => a.type === 'swing'), 4000, '试一试：向左挥');
   await sleep(1500);
   await sleep(200);
@@ -149,10 +161,10 @@ function startFeeder(P) {
     }
     did.add(step); stepsSeen++;
     const say = (H.document.querySelector('.labPrompt') || {}).textContent || '';
-    if (/向右挥/.test(say)) act(SIM.swingScene('R'));
-    else if (/向左挥/.test(say)) act(SIM.swingScene('L'));
-    else if (/往上挑/.test(say)) act(SIM.swingScene('U'));
-    else if (/往下劈/.test(say)) act(SIM.swingScene('D'));
+    if (/向右挥/.test(say)) act(SIM.swingScene('R', who.style.R));
+    else if (/向左挥/.test(say)) act(SIM.swingScene('L', who.style.L));
+    else if (/往上挑/.test(say)) act(SIM.swingScene('U', who.style.U));
+    else if (/往下劈/.test(say)) act(SIM.swingScene('D', who.style.D));
     else if (/出拳/.test(say)) act(SIM.punchScene());
     else if (/跳/.test(say)) act(SIM.jumpScene());
     else if (/扭手腕/.test(say)) act(SIM.twistScene(stepsSeen % 2 ? 'L' : 'R'));
@@ -203,7 +215,7 @@ function startFeeder(P) {
       if (b._aim || b.state !== 'fly') continue;
       b._aim = true; hits++;
       const lead = b.tArr - performance.now() - 330;   // 场景开始到挥动最猛约 0.35–0.7 秒
-      setTimeout(() => act(SIM.swingScene('R')), Math.max(0, lead));
+      setTimeout(() => act(SIM.swingScene('R', who.style.R)), Math.max(0, lead));
     }
   }, 30);
   await sleep(12000); clearInterval(aim);

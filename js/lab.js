@@ -215,7 +215,7 @@
       <div class="dim">目标：认对 ≥${pct(TARGET.acc)}，没提示时乱认 ≤${pct(TARGET.fp)}。${esc(res.who)} · ${new Date(res.at).toLocaleString('zh-CN')}</div>
       <table><tr><th>动作</th><th>认对</th><th>认错成 / 说明</th></tr>${rows}</table>
       <div class="dim">没提示时乱认：${res.restFalse} 次 / ${res.restN} 段休息${res.restEv.length ? '（' + esc(res.restEv.map((e) => e.a).join('、')) + '）' : ''}${res.freePerMin != null ? `；自由活动 30 秒认出 ${res.freeEv.length} 个${res.freeEv.length ? '（' + esc(res.freeEv.join('、')) + '）' : ''}` : ''}</div>
-      <div class="dim">从动作开始到 iPad 收到：中位数 ${res.delayMed ?? '—'} 毫秒，p95 ${res.delayP95 ?? '—'} 毫秒（含识别要多看的约 3 帧）</div>
+      <div class="dim">从动作开始到 iPad 收到：中位数 ${res.delayMed ?? '—'} 毫秒，p95 ${res.delayP95 ?? '—'} 毫秒（挥和扭要等这一下做完才判方向，所以比出拳、跳慢约 0.3 秒；判定时机用的是动作开始那一刻，不受影响）</div>
     </div>`;
   }
 
@@ -251,7 +251,7 @@
         ${pick}
         ${p.calibrated
           ? `<div>${esc(calText || '已校准')} <button id="labCal">重新校准</button></div>`
-          : `<div class="bad">${esc(calText || '这台手机还没校准（两步，10 秒）')}</div><button class="primary" id="labCal">开始校准</button>`}
+          : `<div class="bad">${esc(calText || '这台手机还没校准（拿稳加四下挥动，约 20 秒）')}</div><button class="primary" id="labCal">开始校准</button>`}
         <div class="dim">要测的动作（点选）</div>
         <div class="labItems" id="labItems">${items}</div>
         <div>每种做 ${'<span class="seg" id="labReps">' + [5, 10].map((n) => `<button data-n="${n}" class="${n === reps ? 'on' : ''}">${n} 次</button>`).join('') + '</span>'}</div>
