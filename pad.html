@@ -20,6 +20,9 @@ body{display:flex;flex-direction:column;height:100dvh;transition:background .08s
 #rate .row{display:flex;gap:10px}
 #rate .row button{width:56px;height:56px;font-size:22px;font-weight:800}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none}
+#score{font-size:clamp(40px,14vw,72px);font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+#rateRes{font-size:18px}
+#rateRes b{color:var(--acc)}
 #stats{font-size:12px;padding:6px 18px 14px;text-align:center}
 </style>
 </head>
@@ -29,6 +32,7 @@ body{display:flex;flex-direction:column;height:100dvh;transition:background .08s
   <div id="join">
     <div id="hint">把手机变成体感手柄</div>
     <div id="sub" class="dim">点下面的按钮，允许“动作与方向”权限。之后整块屏幕都是手柄。</div>
+    <input id="nick" maxlength="8" placeholder="你的名字（可不填）" aria-label="你的名字" autocomplete="nickname">
     <input id="code" inputmode="numeric" maxlength="4" placeholder="4 位房间码" aria-label="房间码">
     <button id="start" class="primary">开始</button>
     <div id="err" style="color:var(--bad)"></div>
@@ -36,12 +40,14 @@ body{display:flex;flex-direction:column;height:100dvh;transition:background .08s
   <div id="play" class="hide">
     <div id="hint2" style="font-size:clamp(26px,8vw,40px);font-weight:800;line-height:1.15">等待游戏开始</div>
     <div id="sub2" class="dim" style="margin-top:10px"></div>
+    <div id="score" class="hide" style="margin-top:18px"></div>
     <button id="retry" class="primary hide" style="margin-top:18px">重新连接</button>
   </div>
 </div>
 <div id="stats" class="dim"></div>
 <div id="flash"></div>
 <div id="rate" class="hide">
+  <div id="rateRes"></div>
   <div style="font-size:24px;font-weight:800">刚才这一局跟手吗？</div>
   <div class="dim">1 = 明显慢半拍，5 = 完全跟手</div>
   <div class="row" id="rateBtns"></div>

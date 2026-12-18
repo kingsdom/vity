@@ -2,8 +2,8 @@
   "name": "motion-phase0-tests",
   "private": true,
   "scripts": {
-    "e2e": "node e2e.js ..",
-    "camera": "node camera_replay.js .."
+    "e2e": "node e2e.js \"$(cd .. && pwd)\"",
+    "camera": "node camera_replay.js \"$(cd .. && pwd)\""
   },
   "devDependencies": {
     "@roamhq/wrtc": "0.10.0",

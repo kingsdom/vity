@@ -7,20 +7,22 @@
 在本机起一个 PeerJS 配对服务器，用真实的 WebRTC 库（libwebrtc）把 1 台“iPad”页面和 2 台“手机”页面连起来，页面代码原样运行，只模拟传感器事件。检查：
 
 - 配对、局域网直连、快速通道（不重传）是否打开，往返时间和对时后的单程时间
-- 挥拍一局、摇晃竞速一局、手机打分、记录
+- 手机填名字；挥拍选“简单”难度、3 秒倒数，手机 1 照着球的到达时刻挥（应全部完美、连击 ×3、拿冠军和新纪录），手机 2 乱挥；手机上的即时判定和结算页
+- 摇晃竞速短程：手机 2 倒数时猛摇，应被判抢跑并晚出发 1.5 秒；本次胜场、记录页历史最佳
+- 手机打分、记录
 - 人为给手机到 iPad 加 40–80ms 延迟，A2 补偿后的判定偏差和按收到时刻判定的差值
 - 手机停止发包（模拟锁屏）后 iPad 是否移除它；iPad 消失后手机是否提示
 
 ```
-cd test && npm install && npm run e2e
+cd test && npm install && node e2e.js "$(cd .. && pwd)"
 ```
 
 ## camera_replay.js：方案 C 的挥拍判定
 
-`frames.json` 是用仓库里的姿态模型（pose_landmarker_lite）在 MediaPipe 官方示例照片上逐帧跑出来的关键点（由 `dump_landmarks.py` 生成）。脚本把它们回放给 `camera.js` 原样的判定代码，看四种情况：全身静止、全身整体横移、半身入镜、全身加一次快速挥手。期望只有最后一种判为挥拍。
+`frames.json` 是用仓库里的姿态模型（pose_landmarker_lite）在 MediaPipe 官方示例照片上逐帧跑出来的关键点（由 `dump_landmarks.py` 生成）。脚本把它们回放给 `camera.js` 原样的判定代码，看四种情况：全身静止、全身整体横移、半身入镜、全身加一次快速挥手。期望只有最后一种判为挥拍。最后再用同一组真实关键点打一整局“简单”难度：每个球快到时做一次挥手，看计分、连击和新纪录。
 
 ```
-cd test && npm install && npm run camera
+cd test && npm install && node camera_replay.js "$(cd .. && pwd)"
 ```
 
 ## 这些脚本验证不了的

@@ -19,10 +19,14 @@ nav button{padding:8px 14px;border-radius:999px}
 .dot{width:12px;height:12px;border-radius:50%}
 .results{display:flex;flex-direction:column;gap:6px;font-size:18px;text-align:left}
 .results .dot{display:inline-block;margin-right:8px}
+.pb{background:var(--acc);color:#1b1a10;border-radius:8px;padding:1px 8px;font-size:14px;font-weight:800}
+.seg{display:flex;gap:6px;background:rgba(0,0,0,.25);padding:4px;border-radius:999px}
+.seg button{border-radius:999px;padding:8px 18px}
 main{flex:1;position:relative}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px;pointer-events:none}
 #overlay>*{pointer-events:auto}
+#overlay:not(:empty){background:rgba(10,16,12,.5)}
 #overlay .big{font-size:clamp(30px,6vw,56px);font-weight:900;line-height:1.05;text-shadow:0 3px 0 rgba(0,0,0,.35)}
 #welcome{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 70% 30%,#2f7a46,#0f1a14 70%)}
 #welcome .card{max-width:560px}

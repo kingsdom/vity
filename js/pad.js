@@ -16,6 +16,7 @@
   let evCount = 0, hz = 0, connected = false, wakeLock = null, roundId = null, lastPing = 0, stale = false;
 
   $('code').value = code;
+  try { $('nick').value = localStorage.getItem('tg0-nick') || ''; } catch (_) {}
   if (code) $('code').classList.add('hide');
 
   // ---------- 传感器 ----------
@@ -95,7 +96,7 @@
     conn.on('open', () => {
       connected = true;
       link.fast = NET.openFast(conn, onFast);
-      conn.send({ t: 'hi', ua: navigator.userAgent.slice(0, 120) });
+      conn.send({ t: 'hi', ua: navigator.userAgent.slice(0, 120), nick: $('nick').value.trim().slice(0, 8) });
       $('join').classList.add('hide'); $('play').classList.remove('hide'); $('retry').classList.add('hide');
       setNet('已连接');
       pollPath();
@@ -133,8 +134,37 @@
     }
     if (m.t === 'mode') setMode(m.m, m.msg);
     if (m.t === 'msg') $('sub2').textContent = m.text;
-    if (m.t === 'round-end') askRating(m.id);
+    if (m.t === 'fb') onFeedback(m);
+    if (m.t === 'round-end') askRating(m);
   }
+  // iPad 发来的即时反馈：判定、分数、连击、名次
+  function onFeedback(m) {
+    const sc = $('score');
+    if (m.k === 'count' || m.k === 'go') { $('hint2').textContent = m.text; sc.classList.add('hide'); if (m.k === 'go') buzz(60); return; }
+    if (m.k === 'hit') {
+      $('hint2').textContent = m.j + (m.g ? ' · 金球' : '') + ` +${m.pts}`;
+      $('sub2').textContent = m.c >= 2 ? `连击 ${m.c}${m.mult > 1 ? '，分数 ×' + m.mult : ''}` : '继续！';
+      sc.textContent = m.s + ' 分'; sc.classList.remove('hide');
+      flash(m.j === '完美' ? color : '#ffffff'); buzz(m.j === '完美' ? 40 : 20);
+      return;
+    }
+    if (m.k === 'miss') {
+      $('hint2').textContent = m.j;
+      $('sub2').textContent = m.text || '连击断了';
+      if (m.s != null) { sc.textContent = m.s + ' 分'; sc.classList.remove('hide'); }
+      buzz([30, 40, 30]);
+      return;
+    }
+    if (m.k === 'race') {
+      $('hint2').textContent = m.hold ? '抢跑，等一下…' : `第 ${m.rank} 名`;
+      $('sub2').textContent = m.hold ? '马上就能出发' : (m.of > 1 ? `共 ${m.of} 人 · ` : '') + '使劲摇！';
+      sc.textContent = m.pct + '%'; sc.classList.remove('hide');
+      return;
+    }
+    if (m.k === 'finish') { $('hint2').textContent = '到终点了！'; $('sub2').textContent = m.text; flash(color); buzz(80); }
+  }
+  // 安卓手机会震一下；iPhone 的 Safari 不支持震动，这一行在 iPhone 上什么也不做
+  function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (_) {} }
 
   const HINTS = {
     lobby: ['等待游戏开始', '在 iPad 上选一个游戏'],
@@ -144,6 +174,7 @@
   };
   function setMode(m, msg) {
     mode = m;
+    $('score').classList.add('hide');
     const h = HINTS[m] || HINTS.lobby;
     $('hint2').textContent = h[0];
     $('sub2').textContent = msg || h[1];
@@ -156,15 +187,24 @@
     if (mode === 'latency') flash();
   }, { passive: true });
 
-  function flash() {
+  function flash(bg) {
     const f = $('flash');
+    f.style.background = bg || '#fff';
     f.style.transition = 'none'; f.style.opacity = '1';
     requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = 'opacity .15s'; f.style.opacity = '0'; }));
   }
 
   // ---------- 主观评分 ----------
-  function askRating(id) {
-    roundId = id;
+  function askRating(m) {
+    roundId = m.id;
+    const head = m.of > 1 ? (m.rank === 1 ? '你赢了！' : `第 ${m.rank} 名`) : '本局结束';
+    $('rateRes').innerHTML = '';
+    const d = document.createElement('div');
+    d.style.cssText = 'font-size:30px;font-weight:900';
+    d.textContent = head + (m.pb ? ' · 新纪录' : '');
+    const r = document.createElement('div');
+    r.className = 'dim'; r.textContent = m.result || '';
+    $('rateRes').append(d, r);
     $('rate').classList.remove('hide');
   }
   [1, 2, 3, 4, 5].forEach((v) => {
@@ -198,6 +238,7 @@
   $('start').addEventListener('click', () => {
     $('err').textContent = '';
     code = (code || $('code').value).replace(/\D/g, '');
+    try { localStorage.setItem('tg0-nick', $('nick').value.trim().slice(0, 8)); } catch (_) {}
     if (code.length !== 4) { showErr('请输入 iPad 上显示的 4 位房间码'); return; }
     // 注意：requestPermission 必须在点按处理函数里同步发起
     enableSensors().then(() => { keepAwake(); connect(); }).catch((e) => showErr(e.message));

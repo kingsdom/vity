@@ -54,10 +54,11 @@ const tab = (w, k) => [...w.document.querySelectorAll('#tabs button,[data-k]')].
   for (let k = 0; k < 2; k++) {
     const P = page('pad.html', '?r=' + code, '手机' + (k + 1));
     await until(() => P.document.readyState === 'complete' && P.Peer, 5000, 'pad 加载');
+    if (k === 0) P.document.getElementById('nick').value = '小明';   // 手机 1 填名字，手机 2 不填
     P.document.getElementById('start').click();
     pads.push(P);
   }
-  await until(() => /黄队/.test(html(H, 'players')) && /蓝队/.test(html(H, 'players')), 15000, '两台手机连上');
+  await until(() => /小明/.test(html(H, 'players')) && /蓝队/.test(html(H, 'players')), 15000, '两台手机连上');
   console.log('✓ 两台手机经真实 WebRTC 连上：', html(H, 'players'));
   await sleep(2500);
   tab(H, 'latency'); await sleep(300);
@@ -71,36 +72,72 @@ const tab = (w, k) => [...w.document.querySelectorAll('#tabs button,[data-k]')].
   console.log('  延迟页（手机2）：', html(H, 'tb1').slice(0, 120));
   console.log('  手机1 状态：', text(pads[0], 'stats') || html(pads[0], 'info') || '(无)');
 
-  // 挥拍一局：两人每 900ms 挥一次（不追求打中，验证判定、记录、评分链路）
+  // ===== 挥拍：选“简单”，手机 1 照着球到达时刻挥（应打出完美和连击），手机 2 乱挥 =====
+  const G = H.__tg0;
   tab(H, 'swing'); await sleep(300);
+  [...H.document.querySelectorAll('#lvl button')].find((b) => b.dataset.v === '简单').click();
+  await sleep(100);
   H.document.getElementById('go').click();
+  const seen1 = new Set(), seen2 = new Set();
+  const watch = setInterval(() => { seen1.add(text(pads[0], 'hint2')); seen2.add(text(pads[1], 'hint2')); }, 40);
+  await until(() => G.swing.state === 'count', 2000, '开局倒数');
+  console.log('✓ 开局有 3 秒倒数，难度', G.swing.level, '，每人', G.swing.lv.balls, '球');
   stop = false;
-  feed((P, i, t) => motion(P, 0.3, ((t + i * 300) % 900) < 17 ? 520 : 20));
-  await until(() => /本局结束/.test(html(H, 'overlay')), 70000, '挥拍一局结束');
-  stop = true;
-  console.log('✓ 挥拍一局结束：', html(H, 'overlay').slice(0, 260));
+  feed((P, i, t) => motion(P, 0.3, i === 1 && ((t + 300) % 900) < 17 ? 520 : 20));
+  const aim = setInterval(() => {
+    for (const b of G.swing.balls) {
+      if (b._aim || b.state !== 'fly' || b.p.i !== 0) continue;
+      b._aim = true;
+      setTimeout(() => motion(pads[0], 0.3, 520), Math.max(0, b.tArr - H.performance.now() - 4));
+    }
+  }, 30);
+  await until(() => G.swing.state === 'done', 90000, '挥拍一局结束');
+  stop = true; clearInterval(aim); clearInterval(watch);
+  const ps = G.players();
+  const golds = ps[0].served;
+  console.log(`✓ 挥拍结束：${html(H, 'overlay').slice(0, 200)}`);
+  console.log(`  小明 ${ps[0].score} 分，完美 ${ps[0].perfect}，最高连击 ${ps[0].maxCombo}；蓝队 ${ps[1].score} 分，最高连击 ${ps[1].maxCombo}`);
+  console.log('  手机 1 上出现过的提示：', [...seen1].filter(Boolean).slice(0, 8).join(' | '));
+  console.log('  手机 2 上出现过的提示：', [...seen2].filter(Boolean).slice(0, 6).join(' | '));
+  const okSwing = /小明 赢了/.test(html(H, 'overlay')) && /新纪录/.test(html(H, 'overlay')) && ps[0].maxCombo >= 10 && [...seen1].some((x) => /完美/.test(x));
+  console.log(okSwing ? '✓ 冠军、新纪录、连击 ×3、手机即时判定都对' : '✗ 挥拍结果不对');
   await until(() => !pads[0].document.getElementById('rate').classList.contains('hide'), 3000, '手机弹出评分');
-  pads[0].document.querySelector('#rate [data-v="5"], #rate button:last-of-type').click();
+  console.log('✓ 手机 1 结算页：', html(pads[0], 'rateRes'), '｜手机 2：', html(pads[1], 'rateRes'));
+  pads[0].document.querySelector('#rate [data-v="5"], #rateBtns button:last-of-type').click();
+  pads[1].document.getElementById('rateSkip').click();
   await sleep(600);
   const log = JSON.parse(H.localStorage.getItem('tg0-log'));
   console.log('✓ 记录：', log.map((r) => [r.game, r.name, r.result, '偏差', r.offset, '按收到', r.raw, '单程', r.oneWay, r.path, '往返', r.rtt, '评分', r.rate].join(' ')).join('\n   '));
 
-  // 人为给手机 → iPad 加 40–80ms 网络延迟（模拟 Wi-Fi 拥堵），看 A2 补偿是否把判定拉回来
+  // ===== 加 40–80ms 网络延迟，A2 补偿是否把判定拉回来（两人都乱挥，只看偏差） =====
   pads.forEach((P) => P.eval("{ const orig = NET.send; NET.send = (l, a) => { if (a[0] === 3) return orig(l, a); setTimeout(() => orig(l, a), 40 + Math.random() * 40); return 'fast'; }; }"));
   await sleep(3000);
-  tab(H, 'swing'); await sleep(200); H.document.getElementById('go').click();
+  H.document.getElementById('go').click();
   stop = false; feed((P, i, t) => motion(P, 0.3, ((t + i * 300) % 900) < 17 ? 520 : 20));
-  await until(() => JSON.parse(H.localStorage.getItem('tg0-log')).length >= 4, 70000, '加延迟后的挥拍局'); stop = true;
+  await until(() => JSON.parse(H.localStorage.getItem('tg0-log')).length >= 4, 90000, '加延迟后的挥拍局'); stop = true;
   const l2 = JSON.parse(H.localStorage.getItem('tg0-log')).slice(-2);
   console.log('✓ 加 40–80ms 延迟后（补偿开）：', l2.map((r) => `${r.name} 判定偏差 ${r.offset}ms，按收到时刻 ${r.raw}ms，差 ${r.raw - r.offset}ms，事件单程 ${r.oneWay}ms`).join('；'));
-  console.log('  结束画面：', html(H, 'overlay').slice(0, 120));
-  
+  console.log('  第二局结算（应有本次战绩）：', html(H, 'overlay').slice(0, 220));
+  pads.forEach((P) => P.document.getElementById('rateSkip').click());
 
-  // 摇晃竞速
-  tab(H, 'race'); await sleep(300); H.document.getElementById('go').click();
-  stop = false; feed((P, i) => motion(P, i ? 9 : 14, 0));
-  await until(() => /比赛结束/.test(html(H, 'overlay')), 60000, '竞速结束'); stop = true;
-  console.log('✓ 竞速结束：', html(H, 'overlay').slice(0, 160));
+  // ===== 摇晃竞速：短程；手机 2 倒数时猛摇（抢跑），之后两人摇得一样猛，手机 1 应该赢 =====
+  tab(H, 'race'); await sleep(300);
+  [...H.document.querySelectorAll('#dist button')].find((b) => b.dataset.v === '短程').click(); await sleep(100);
+  H.document.getElementById('go').click();
+  const rs2 = new Set(); const w2 = setInterval(() => rs2.add(text(pads[1], 'hint2') + ' ' + text(pads[1], 'sub2')), 40);
+  stop = false; feed((P, i) => motion(P, G.race.state === 'count' ? (i ? 14 : 0.3) : 12, 0));
+  await until(() => G.race.state === 'done', 90000, '竞速结束'); stop = true; clearInterval(w2);
+  const rp = G.players();
+  console.log('✓ 竞速结束：', html(H, 'overlay').slice(0, 220));
+  console.log('  手机 2 上出现过：', [...rs2].filter((x) => x.trim()).slice(0, 6).join(' | '));
+  const okRace = rp[1].falseStart && !rp[0].falseStart && rp[0].finish < rp[1].finish && /小明 赢了/.test(html(H, 'overlay')) && [...rs2].some((x) => /抢跑/.test(x));
+  console.log(okRace ? `✓ 抢跑判定和惩罚生效：小明 ${(rp[0].finish / 1000).toFixed(2)} 秒，蓝队 ${(rp[1].finish / 1000).toFixed(2)} 秒（晚 ${((rp[1].finish - rp[0].finish) / 1000).toFixed(2)} 秒）` : '✗ 抢跑不对');
+  pads.forEach((P) => P.document.getElementById('rateSkip').click());
+
+  // ===== 记录页：历史最佳 =====
+  tab(H, 'log'); await sleep(200);
+  console.log('✓ 记录页历史最佳：', html(H, 'log').match(/历史最佳.*?清空最佳纪录/)?.[0] || '（没有）');
+  tab(H, 'race'); await sleep(200);
 
   // 掉线：关掉手机 2
   pads[1].eval('NET.send = () => null'); const tLock = Date.now(); await until(() => !/蓝队/.test(html(H, 'players')), 15000, '手机 2 锁屏后被移除'); console.log('  （手机 2 停止发包后', ((Date.now() - tLock) / 1000).toFixed(1), '秒被移除）');
