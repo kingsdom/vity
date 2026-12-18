@@ -1,0 +1,13 @@
+{
+  "name": "motion-phase0-tests",
+  "private": true,
+  "scripts": {
+    "e2e": "node e2e.js ..",
+    "camera": "node camera_replay.js .."
+  },
+  "devDependencies": {
+    "@roamhq/wrtc": "0.10.0",
+    "jsdom": "^24.0.0",
+    "peer": "1.0.2"
+  }
+}

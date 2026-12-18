@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>体感游戏 · 阶段 0 方案对比</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+body{overflow:auto;min-height:100dvh;padding:24px 16px 48px;background:radial-gradient(circle at 75% 0%,#2f7a46,#0f1a14 60%)}
+main{max-width:920px;margin:0 auto}
+h1{margin-bottom:4px}
+.rec{background:var(--panel);border:3px solid var(--acc);border-radius:20px;padding:16px 18px;margin:18px 0}
+.rec ol{margin:8px 0 0;padding-left:1.3em;line-height:1.7}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px;margin:18px 0}
+.card{background:var(--panel);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.card h2{font-size:21px;margin:0}
+.tag{display:inline-block;font-size:12px;font-weight:800;padding:2px 8px;border-radius:99px;background:var(--acc);color:#14200f;margin-left:6px;vertical-align:middle}
+.tag.grey{background:#41584a;color:#e9f2e4}
+.card dl{display:grid;grid-template-columns:5.2em 1fr;gap:4px 8px;margin:0;font-size:14px;line-height:1.45}
+.card dt{color:#9fb5a6}
+.card dd{margin:0}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:6px}
+.links a{flex:1;min-width:120px;text-align:center;text-decoration:none;color:#14200f;background:var(--acc);border-radius:14px;padding:11px 10px;font-weight:800}
+.links a.ghost{background:transparent;color:var(--ink);border:2px solid #41584a}
+.skip{font-size:14px;line-height:1.6}
+.skip b{color:var(--ink)}
+.small{font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>手机当体感手柄 · 几种做法对比</h1>
+  <p class="dim">阶段 0 原型。下面的延迟都是<b>估算</b>，还没在真机上测过；每个方案都带“延迟测量”页，用手机 240fps 慢动作拍一下就有真实数字。</p>
+
+  <div class="rec">
+    <b>我建议的试法</b>
+    <ol>
+      <li>先玩<b>方案 A2</b>：什么都不用装，iPad 开“我是 iPad”，家人手机扫码就能玩挥拍和摇晃竞速。</li>
+      <li>在 A2 的“延迟测量”页拍 10 次慢动作，看 p95 有没有到 50ms 以内。</li>
+      <li>到了：就用网页路线往下做。没到、而且网络显示“局域网直连”：再试<b>方案 D</b>原生 App（需要 Mac + Xcode）。</li>
+      <li>家里有小朋友或手机不够：试试<b>方案 C</b>摄像头，不用手柄，但反应会慢一截，适合大动作游戏。</li>
+    </ol>
+  </div>
+
+  <p class="dim">已在云端用测试脚本验证（不是真机）：A2 配对、两局游戏、时间补偿、断线提示都正常；摄像头版用真实姿态模型回放，不误判走动和半身。细节见仓库 <code>test/</code> 和 README。</p>
+
+  <div class="cards">
+    <section class="card">
+      <h2>A2 · 网页手柄 + 时间补偿 <span class="tag">先试这个</span></h2>
+      <dl>
+        <dt>怎么连</dt><dd>手机和 iPad 用 WebRTC 直连；手机记下挥拍的那一刻，iPad 和手机对好时钟，按真实挥拍时刻判分</dd>
+        <dt>预期延迟</dt><dd>画面反应约 45–80ms（规划书的估算）；判分不受网络抖动影响</dd>
+        <dt>要装什么</dt><dd>不用装。打开网页即可（需要 HTTPS 地址）</dd>
+        <dt>花钱</dt><dd>0</dd>
+        <dt>好处</dt><dd>家人零门槛；偶尔网络卡一下也不会判成“太晚”</dd>
+        <dt>短处</dt><dd>Safari 传感器约 60Hz；配对要用公共服务器；画面本身不会更快</dd>
+      </dl>
+      <div class="links"><a href="host.html">我是 iPad</a><a href="pad.html" class="ghost">我是手机</a></div>
+    </section>
+
+    <section class="card">
+      <h2>A · 网页手柄（收到才算）</h2>
+      <dl>
+        <dt>怎么连</dt><dd>和 A2 同一套，只是 iPad 按“收到消息的时刻”判分</dd>
+        <dt>预期延迟</dt><dd>同 A2，但网络慢的那一下会被判晚</dd>
+        <dt>要装什么</dt><dd>不用装</dd>
+        <dt>花钱</dt><dd>0</dd>
+        <dt>为什么留着</dt><dd>当对照组：挥拍页顶上的“延迟补偿”开关一点就在 A 和 A2 间切换，各玩几局看哪个更跟手</dd>
+      </dl>
+      <div class="links"><a href="host.html" class="ghost">同一个 iPad 页面</a></div>
+    </section>
+
+    <section class="card">
+      <h2>D · 原生 App <span class="tag grey">草稿</span></h2>
+      <dl>
+        <dt>怎么连</dt><dd>iPhone App 用 CoreMotion 100Hz 读传感器，局域网 UDP 直接发给 iPad App；iPad App 里套着同一个游戏网页</dd>
+        <dt>预期延迟</dt><dd>约 30–55ms，比 A2 快在采样率和不用 WebRTC</dd>
+        <dt>要装什么</dt><dd>一台 Mac 装 Xcode，把两个 App 装到 iPad 和每台 iPhone</dd>
+        <dt>花钱</dt><dd>免费 Apple ID 可装（7 天要重装一次）；想发给家人用 TestFlight 要开发者账号 99 美元/年</dd>
+        <dt>好处</dt><dd>最接近将来正式产品；不靠公共服务器</dd>
+        <dt>短处</dt><dd>代码还没编译过；每台手机都要装</dd>
+      </dl>
+      <div class="links"><a href="https://github.com/kingsdom/vity/tree/main/native" class="ghost">看代码和安装步骤</a></div>
+    </section>
+
+    <section class="card">
+      <h2>C · iPad 摄像头，不用手柄</h2>
+      <dl>
+        <dt>怎么连</dt><dd>iPad 前置摄像头 + 谷歌 MediaPipe 姿态识别，手腕快速挥动就算挥拍；左右各站一人</dd>
+        <dt>预期延迟</dt><dd>约 80–150ms（摄像头取帧 + 识别），明显慢于手机手柄</dd>
+        <dt>要装什么</dt><dd>不用装；第一次打开要下载约 20MB 识别模型</dd>
+        <dt>花钱</dt><dd>0</dd>
+        <dt>好处</dt><dd>不用拿任何东西，小朋友和老人上手快</dd>
+        <dt>短处</dt><dd>慢、要站 2–3 米外全身入镜（看不到胯部就不算）；光线暗或两人挤在一起会认错</dd>
+      </dl>
+      <div class="links"><a href="camera.html">打开摄像头版</a></div>
+    </section>
+  </div>
+
+  <h2 style="font-size:20px">考虑过、这次没做的</h2>
+  <div class="skip dim">
+    <p><b>B · Mac Mini 当中转站</b>：手机 → Mac Mini → iPad，比 A2 多绕一跳，不会更快。而且网页是 HTTPS，浏览器不让它连局域网里的普通 ws:// 地址，自签证书 iPhone 又不认，要折腾证书才跑得通。</p>
+    <p><b>E · ESP32 开发板手柄</b>：这是规划书里阶段 1 的事，要先看阶段 0 的真机数据，再决定值不值得做硬件；而且现在手上还没有开发板。</p>
+  </div>
+
+  <p class="dim small">A、A2 和 D 共用 iPad 页面上的“记录”页，会存下每局的判分偏差、网络延迟和家人打的跟手分（1–5），可以一键复制出来比较。</p>
+</main>
+</body>
+</html>

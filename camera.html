@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>方案 C · 摄像头体感</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+body{display:flex;flex-direction:column;height:100dvh}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 14px;background:#0b130e}
+header b{font-size:18px}
+#stats{margin-left:auto;font-size:13px;font-variant-numeric:tabular-nums}
+main{flex:1;position:relative;background:#000}
+video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none} /* 不能 display:none，iOS 会停掉解码 */
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+#ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;background:rgba(10,16,12,.78)}
+#ov .big{font-size:clamp(28px,6vw,50px);font-weight:900;line-height:1.05}
+</style>
+</head>
+<body>
+<header>
+  <b>方案 C · 摄像头体感（不用手柄）</b>
+  <nav id="tabs"><button data-k="swing" class="on">挥拍</button> <button data-k="latency">延迟测量</button></nav>
+  <div id="stats" class="dim"></div>
+</header>
+<main>
+  <video id="vid" playsinline muted></video>
+  <canvas id="cv"></canvas>
+  <div id="flash"></div>
+  <div id="ov">
+    <div class="big">站到 iPad 前面挥手</div>
+    <div class="dim" style="max-width:34em">iPad 前置摄像头识别全身姿态，手腕快速挥动就算挥拍。最多 2 人，左右各站一边，离 iPad 2 到 3 米，全身入镜。第一次加载要下载约 20 MB 的识别模型。</div>
+    <button id="start" class="primary" style="font-size:20px">打开摄像头</button>
+    <div id="err" style="color:var(--bad)"></div>
+  </div>
+</main>
+<script type="module" src="js/camera.js"></script>
+</body>
+</html>

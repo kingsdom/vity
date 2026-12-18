@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>体感手柄</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+body{display:flex;flex-direction:column;height:100dvh;transition:background .08s}
+#top{padding:16px 18px 8px;display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+#who{font-size:22px;font-weight:800}
+#net{font-size:13px;text-align:right}
+#pad{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;gap:14px}
+#hint{font-size:clamp(26px,8vw,40px);font-weight:800;line-height:1.15}
+#sub{font-size:15px;max-width:22em}
+#join{display:flex;flex-direction:column;gap:12px;width:min(320px,90vw)}
+#start{font-size:22px;padding:18px}
+#rate{position:fixed;inset:0;background:rgba(10,16,12,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+#rate .row{display:flex;gap:10px}
+#rate .row button{width:56px;height:56px;font-size:22px;font-weight:800}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none}
+#stats{font-size:12px;padding:6px 18px 14px;text-align:center}
+</style>
+</head>
+<body>
+<div id="top"><div id="who">体感手柄</div><div id="net" class="dim">未连接</div></div>
+<div id="pad">
+  <div id="join">
+    <div id="hint">把手机变成体感手柄</div>
+    <div id="sub" class="dim">点下面的按钮，允许“动作与方向”权限。之后整块屏幕都是手柄。</div>
+    <input id="code" inputmode="numeric" maxlength="4" placeholder="4 位房间码" aria-label="房间码">
+    <button id="start" class="primary">开始</button>
+    <div id="err" style="color:var(--bad)"></div>
+  </div>
+  <div id="play" class="hide">
+    <div id="hint2" style="font-size:clamp(26px,8vw,40px);font-weight:800;line-height:1.15">等待游戏开始</div>
+    <div id="sub2" class="dim" style="margin-top:10px"></div>
+    <button id="retry" class="primary hide" style="margin-top:18px">重新连接</button>
+  </div>
+</div>
+<div id="stats" class="dim"></div>
+<div id="flash"></div>
+<div id="rate" class="hide">
+  <div style="font-size:24px;font-weight:800">刚才这一局跟手吗？</div>
+  <div class="dim">1 = 明显慢半拍，5 = 完全跟手</div>
+  <div class="row" id="rateBtns"></div>
+  <button id="rateSkip">跳过</button>
+</div>
+<script src="lib/peerjs.min.js"></script>
+<script src="js/net.js"></script>
+<script src="js/pad.js"></script>
+</body>
+</html>

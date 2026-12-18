@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>体感游戏 · iPad 主机</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+body{display:flex;flex-direction:column;height:100dvh}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 14px;background:#0b130e}
+#room{display:flex;align-items:center;gap:10px;cursor:pointer}
+#room b{font-size:28px;letter-spacing:.08em;color:var(--acc)}
+#qrSmall svg{width:56px;height:56px;display:block;background:#fff;border-radius:6px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav button{padding:8px 14px;border-radius:999px}
+#players{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.chip{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:#1d2c22;font-size:14px}
+.dot{width:12px;height:12px;border-radius:50%}
+.results{display:flex;flex-direction:column;gap:6px;font-size:18px;text-align:left}
+.results .dot{display:inline-block;margin-right:8px}
+main{flex:1;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px;pointer-events:none}
+#overlay>*{pointer-events:auto}
+#overlay .big{font-size:clamp(30px,6vw,56px);font-weight:900;line-height:1.05;text-shadow:0 3px 0 rgba(0,0,0,.35)}
+#welcome{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 70% 30%,#2f7a46,#0f1a14 70%)}
+#welcome .card{max-width:560px}
+#qrBig{position:fixed;inset:0;background:rgba(5,10,7,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:5}
+#qrBig svg{width:min(60vmin,360px);height:auto;background:#fff;border-radius:16px}
+#lat{position:absolute;inset:0;overflow:auto;padding:16px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;-webkit-user-select:text;user-select:text}
+@media(max-width:820px){#lat{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border-radius:18px;padding:16px}
+.panel h3{margin:0 0 8px;font-size:18px}
+#latCells{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.cell{border-radius:16px;padding:14px;min-height:190px;transition:background .15s;background:#14231a;border:3px solid transparent}
+.cell.hit{transition:none;background:#fff;color:#111}
+.cell .n{font-size:20px;font-weight:800}
+.cell table{font-size:14px;width:100%;border-collapse:collapse;margin-top:6px}
+.cell td{padding:2px 0}.cell td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#fm{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+#fm input{width:110px}
+#fmRes{font-variant-numeric:tabular-nums}
+#fmList{font-size:13px;max-height:140px;overflow:auto}
+#log{position:absolute;inset:0;overflow:auto;padding:16px;-webkit-user-select:text;user-select:text}
+#log table{width:100%;border-collapse:collapse;font-size:14px}
+#log th,#log td{text-align:left;padding:6px 8px;border-bottom:1px solid #2a3d31}
+ol.steps{padding-left:1.3em;margin:6px 0}ol.steps li{margin:3px 0}
+</style>
+</head>
+<body>
+<header class="hide" id="hdr">
+  <div id="room" title="点开大二维码"><div id="qrSmall"></div><div><div class="dim" style="font-size:12px">房间码</div><b id="codeTxt">----</b></div></div>
+  <nav id="tabs"></nav>
+  <div id="players"></div>
+</header>
+<main>
+  <canvas id="cv"></canvas>
+  <div id="overlay"></div>
+  <div id="lat" class="hide"></div>
+  <div id="log" class="hide"></div>
+  <div id="welcome">
+    <div class="card">
+      <h1>体感游戏 · 阶段 0 原型</h1>
+      <p class="dim">这台 iPad 当屏幕。家人用手机扫二维码，手机就成了体感手柄，最多 4 人。手机和 iPad 请连同一个 Wi-Fi。</p>
+      <p><button id="create" class="primary" style="font-size:22px;padding:16px 28px">创建房间</button></p>
+      <p id="wErr" style="color:var(--bad)"></p>
+    </div>
+  </div>
+</main>
+<div id="qrBig" class="hide"><div id="qrBigImg"></div><div style="font-size:22px">手机相机扫码加入 · 房间码 <b id="codeTxt2" style="color:var(--acc)"></b></div><div class="dim" id="padUrl" style="font-size:13px;-webkit-user-select:text;user-select:text"></div><button id="qrClose">关闭</button></div>
+<script src="lib/peerjs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="js/net.js"></script>
+<script src="js/host.js"></script>
+</body>
+</html>
