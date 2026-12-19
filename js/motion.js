@@ -51,7 +51,12 @@ const Motion = (() => {
     protoOpp: 0.2,     // 校准时：左和右、上和下这两对的相似度要低于这个（方向要明显相反）
     punchSwingRot: 70, // °/s，出拳候选里挥动方向的转速超过这个且在变大，就当成挥
     punchOn: 13,       // m/s²，向前的线加速度
-    punchRotMax: 170,  // °/s，出拳时手机基本不转；转得多就是挥
+    punchRotMax: 170,  // °/s，出拳时手机基本不转；转得多就是挥（只用于“转得很少”的出拳；转了的出拳见下面三个）
+    // 12 月 19 日真机：真人出拳手腕会往上翻，转速 350–490°/s，超过挥动门槛，被当成挥认成了“往上挑”。
+    // 所以挥/扭做完时先看直线加速度：向前的加速度够大、比向上/左右的都大、先向前冲再刹车，而且转得不算猛，就是出拳。
+    // 挥动绕手肘/手腕画弧，直线加速度是向上或向左右（切向）和向后（指向手肘的向心），不会是“先向前冲”。
+    punchDom: 1.3,     // 向前的峰值要比向上、左右的峰值大这么多倍
+    punchStrokeRot: 700, // °/s，转得比这还猛就不当出拳（真机出拳 350–490，挥 550–1600）
     punchQuiet: 5, punchQuietMs: 90, // 出拳前前后方向要先安静一会儿；收拳停住时的反向加速度不算第二拳
     pushUp: 7,         // m/s²，起跳时向上的推力
     freeFall: 3.5,     // m/s²，腾空时手机读数接近 0（失重）
@@ -123,6 +128,23 @@ const Motion = (() => {
     return out;
   }
 
+  // 转了的出拳：一次挥/扭里，向前的加速度先冲到够大、比向上和左右都大，之后才是最大的向后（刹车），而且转得不算猛
+  function punchOf(st) {
+    if (st.peak > P.punchStrokeRot) return null;
+    let iF = -1, iB = -1, maxF = 0, minF = 0, side = 0;
+    // 连同起点前约 0.15 秒一起看：手腕往上翻常比往前推晚，转速过门槛时往前冲的那一下可能已经过去了
+    const all = (st.pre || []).filter((x) => x.t >= st.t0 - 150).concat(st.samples);
+    all.forEach((x, i) => {
+      const lf = x.lF || 0;
+      if (lf > maxF) { maxF = lf; iF = i; }
+      if (lf < minF) { minF = lf; iB = i; }
+      side = Math.max(side, Math.abs(x.lU || 0), Math.abs(x.lR || 0));
+    });
+    if (maxF < P.punchOn || maxF < P.punchDom * side || (iB >= 0 && iB < iF && -minF > maxF)) return null;
+    const on = all.find((x) => (x.lF || 0) > P.punchOn * 0.5);
+    return { f: maxF, side, t: on ? on.t : st.t0 };
+  }
+
   class Recognizer {
     // opt.onAction(a)：a = { type, dir, t, strength, f }；opt.cal：之前保存的校准结果
     // opt.calLoose：回放旧数据用，接受没有四种挥法样子的校准（按后备规则认方向）
@@ -145,7 +167,7 @@ const Motion = (() => {
     }
     reset() {
       this.pending = null; this.stroke = null; this.block = -1e9; this.armRot = true; this.riseOk = false; this.qF = null;
-      this.ff = 0; this.ffT = 0; this.pushT = -1e9; this.stillSince = null; this.prevT = null;
+      this.ff = 0; this.ffT = 0; this.pushT = -1e9; this.stillSince = null; this.prevT = null; this.hist = [];
     }
 
     // ---------- 校准 ----------
@@ -281,23 +303,29 @@ const Motion = (() => {
       if (Math.abs(lF) < P.punchQuiet) { if (this.qF == null) this.qF = t; }
       else { if (this.qF != null) this.riseOk = lF > 0 && t - this.qF >= P.punchQuietMs; this.qF = null; }
       const v = [yaw, pitch, roll];
+      const hist = this.hist || (this.hist = []);
+      if (!this.stroke) { hist.push({ t, lF, lU, lR }); if (hist.length > 15) hist.shift(); }
       if (this.stroke) {
-        if (strokeAdd(this.stroke, t, { v, rd: rollD, w0: w[0], w2: w[2], lF, wm })) { const st = this.stroke; this.stroke = null; this._decideStroke(st, cal, t); }
+        if (strokeAdd(this.stroke, t, { v, rd: rollD, w0: w[0], w2: w[2], lF, lU, lR, wm })) { const st = this.stroke; this.stroke = null; this._decideStroke(st, cal, t); }
       } else if (this.pending) {
         const pd = this.pending;
-        pd.buf.push({ yaw, pitch, rollD, lF, wm });
+        pd.buf.push({ t, yaw, pitch, roll, rollD, w0: w[0], w2: w[2], lF, lU, lR, wm });
         // 出拳确认期间转速冲过挥动门槛：其实是挥，改成按挥来累加（起点沿用）
-        if (Math.hypot(yaw, pitch) > P.swingOn && this.armRot) { this.pending = null; this.armRot = false; this.stroke = newStroke(pd.t0); strokeAdd(this.stroke, t, { v, rd: rollD, w0: w[0], w2: w[2], lF, wm }); }
+        if (Math.hypot(yaw, pitch) > P.swingOn && this.armRot) {
+          // 前几帧（含向前的加速度）也算进这一下，出拳判断要用
+          this.pending = null; this.armRot = false; this.stroke = newStroke(pd.t0); this.stroke.pre = hist.filter((x) => x.t < pd.t0);
+          for (const b of pd.buf) strokeAdd(this.stroke, b.t, { v: [b.yaw, b.pitch, b.roll], rd: b.rollD, w0: b.w0, w2: b.w2, lF: b.lF, lU: b.lU, lR: b.lR, wm: b.wm });
+        }
         else if (pd.buf.length >= P.classifyN) { this.pending = null; this._decidePunch(pd, t); }
       } else if (t >= this.block) {
         const perp = Math.hypot(yaw, pitch);
         if (this.armRot && (perp > P.swingOn || Math.abs(rollD) > P.twistOn)) {
           this.armRot = false;
-          this.stroke = newStroke(t);
-          strokeAdd(this.stroke, t, { v, rd: rollD, w0: w[0], w2: w[2], lF, wm });
+          this.stroke = newStroke(t); this.stroke.pre = hist.slice(0, -1);
+          strokeAdd(this.stroke, t, { v, rd: rollD, w0: w[0], w2: w[2], lF, lU, lR, wm });
         } else if (!this.calRun && this.riseOk && lF > P.punchOn && lF > 1.4 * Math.max(Math.abs(lR), Math.abs(lU)) && wm < P.punchRotMax) {
           this.riseOk = false;
-          this.pending = { t0: t, buf: [{ yaw, pitch, rollD, lF, wm }] };
+          this.pending = { t0: t, buf: [{ t, yaw, pitch, roll, rollD, w0: w[0], w2: w[2], lF, lU, lR, wm }] };
         }
       }
       this.prevT = t;
@@ -324,6 +352,8 @@ const Motion = (() => {
       const isTwist = Math.abs(S.rd) > P.twistRatio * Math.hypot(S.w0, S.w2);
       const u = norm(S.V);
       if (this.calRun) { this._calProto(u, isTwist); return; }
+      const pu = punchOf(st);
+      if (pu) { this._emit({ type: 'punch', t: pu.t, strength: Math.round(pu.f), f: [f[0], f[1], f[2], Math.round(pu.f), Math.round(pu.side), -1] }, now); return; }
       if (isTwist) {
         // 绕手机长轴正转（右手定则，长轴朝前）= 右边缘往下 = 向右扭（和 W3C 的 gamma 向右为正一致）
         this._emit({ type: 'twist', dir: S.rd > 0 ? 'R' : 'L', t: st.t0, strength, f }, now);

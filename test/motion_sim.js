@@ -96,17 +96,24 @@ function twistScene(dir) {
     },
   };
 }
-function punchScene() {
+// 出拳：沿手机头方向往前推再收回。一半的拳像 12 月 19 日真机那样手腕往上翻（转速 300–520°/s，超过挥动门槛），还带一点绕前后轴的转
+function punchScene(turn) {
+  if (turn == null) turn = rnd() < 0.5;
   const vpk = U(2, 4), T = U(0.14, 0.24), ret = U(0.25, 0.4), wob = U(20, 90) * D2R, ang = U(-15, 15) * D2R;
   const dirv = [Math.sin(ang), Math.cos(ang), U(-0.15, 0.15)];
+  const rpk = turn ? U(300, 520) * D2R : 0, rollK = U(0, 0.6) * sgn(), lag = U(-0.03, 0.05);
   return {
-    dur: 0.4 + T + ret + 0.6, onset: 0.4, peak: 0.4 + T / 2,
+    dur: 0.4 + T + ret + 0.6, onset: 0.4, peak: 0.4 + T / 2, turn,
     at(t) {
       let v = 0;
       if (t >= 0.4 && t < 0.4 + T) v = vpk * bell(t - 0.4, T);
       else if (t >= 0.4 + T && t < 0.4 + T + ret) v = -vpk * 0.7 * bell(t - 0.4 - T, ret);
       const k = wob * bell(t - 0.4, T + ret);
-      return { w: [k * gauss() * 0.3, k * 0.5, k * 0.5 * Math.sin(t * 30)], v: sc(dirv, v) };
+      // 手腕上翻：随出拳翻上去，收拳时翻回来（慢一些）
+      let r = 0;
+      if (t >= 0.4 + lag && t < 0.4 + lag + T) r = rpk * bell(t - 0.4 - lag, T);
+      else if (t >= 0.4 + lag + T && t < 0.4 + lag + T + ret) r = -rpk * 0.5 * bell(t - 0.4 - lag - T, ret);
+      return { w: [k * gauss() * 0.3 + r, k * 0.5 + r * rollK, k * 0.5 * Math.sin(t * 30)], v: sc(dirv, v) };
     },
   };
 }
